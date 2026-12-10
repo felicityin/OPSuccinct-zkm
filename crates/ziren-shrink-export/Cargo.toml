@@ -6,7 +6,7 @@ license = { workspace = true }
 repository = { workspace = true }
 
 [dependencies]
-zkm-pcs = { workspace = true, features = ["compact-shrink"] }
+zkm-pcs = { workspace = true }
 p3-field = { workspace = true }
 p3-keccak = { workspace = true }
 p3-symmetric = { workspace = true }
@@ -18,7 +18,7 @@ serde_json = { workspace = true, optional = true }
 p3-air = { workspace = true, optional = true }
 p3-koala-bear = { workspace = true, optional = true }
 p3-uni-stark = { workspace = true, optional = true }
-zkm-prover = { workspace = true, features = ["compact-shrink"], optional = true }
+zkm-prover = { workspace = true, optional = true }
 zkm-core-machine = { workspace = true, optional = true }
 zkm-core-executor = { workspace = true, optional = true }
 zkm-recursion-core = { workspace = true, optional = true }

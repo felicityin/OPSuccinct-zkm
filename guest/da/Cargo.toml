@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 metis-da = { path = "../../crates/da" }
 # Same Ziren branch as the root workspace pin (scripts/check-dependencies.py).
-zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "5c54d500fb174ebaf13d622fa05e8e78990e7dd5" }
+zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
 # `keccak256` calls the `native_keccak256` hook in src/main.rs (Ziren keccak precompile).
 alloy-primitives = { version = "1", default-features = false, features = ["native-keccak"] }
 # Software keccak for inputs the precompile cannot hash (src/main.rs).

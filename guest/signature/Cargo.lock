@@ -3432,15 +3432,15 @@ dependencies = [
 
 [[package]]
 name = "zkm-lib"
-version = "2.1.0"
-source = "git+https://github.com/ProjectZKM/Ziren.git?rev=5c54d500fb174ebaf13d622fa05e8e78990e7dd5#5c54d500fb174ebaf13d622fa05e8e78990e7dd5"
+version = "2.2.0"
+source = "git+https://github.com/ProjectZKM/Ziren.git?rev=f3e69bb210ff63ebe9389d2c00e449621341c0f2#f3e69bb210ff63ebe9389d2c00e449621341c0f2"
 dependencies = [
  "bincode",
  "cfg-if",
  "elliptic-curve",
  "serde",
  "sha2 0.10.9",
- "zkm-primitives 2.1.0",
+ "zkm-primitives 2.2.0",
 ]
 
 [[package]]
@@ -3465,8 +3465,8 @@ dependencies = [
 
 [[package]]
 name = "zkm-primitives"
-version = "2.1.0"
-source = "git+https://github.com/ProjectZKM/Ziren.git?rev=5c54d500fb174ebaf13d622fa05e8e78990e7dd5#5c54d500fb174ebaf13d622fa05e8e78990e7dd5"
+version = "2.2.0"
+source = "git+https://github.com/ProjectZKM/Ziren.git?rev=f3e69bb210ff63ebe9389d2c00e449621341c0f2#f3e69bb210ff63ebe9389d2c00e449621341c0f2"
 dependencies = [
  "bincode",
  "blake3",
@@ -3485,8 +3485,8 @@ dependencies = [
 
 [[package]]
 name = "zkm-zkvm"
-version = "2.1.0"
-source = "git+https://github.com/ProjectZKM/Ziren.git?rev=5c54d500fb174ebaf13d622fa05e8e78990e7dd5#5c54d500fb174ebaf13d622fa05e8e78990e7dd5"
+version = "2.2.0"
+source = "git+https://github.com/ProjectZKM/Ziren.git?rev=f3e69bb210ff63ebe9389d2c00e449621341c0f2#f3e69bb210ff63ebe9389d2c00e449621341c0f2"
 dependencies = [
  "bincode",
  "cfg-if",
@@ -3496,8 +3496,8 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "sha2 0.10.9",
- "zkm-lib 2.1.0",
- "zkm-primitives 2.1.0",
+ "zkm-lib 2.2.0",
+ "zkm-primitives 2.2.0",
 ]
 
 [[package]]
