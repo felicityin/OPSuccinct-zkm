@@ -641,7 +641,8 @@ impl Service {
             .as_deref()
             .context("aggregation without public values")?;
         let guest = metis_aggregation::SettlementPublicValues::abi_decode(committed)?;
-        let claim = settlement_claim(&guest);
+        // The Batches the aggregation covers, in the order it folded their IDs.
+        let claim = settlement_claim(&guest, request.batch_ids());
         if StateAnchor::from(guest.parent.clone()) != *anchor {
             warn!(
                 id = request.id,

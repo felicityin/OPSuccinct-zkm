@@ -18,8 +18,9 @@ in-memory state.
 >   recorded in [docs/e2e.md](../docs/e2e.md). What is tested is listed under
 >   [Tests](#tests).
 > - `acceptRange` takes a proof configuration name (`PROOF_CONFIG_NAME`) and
->   a claim: the batch and replay commitments, the history checkpoint and the
->   post anchor. `L1Settlement` builds the rest of the 13 fields the
+>   a claim: the IDs of the Batches in height order, the replay commitment,
+>   the history checkpoint and the post anchor. `L1Settlement` folds the IDs
+>   into the batch commitment the proof carries. `L1Settlement` builds the rest of the 13 fields the
 >   aggregation guest commits from its own state (`proofPublicValues`): its
 >   network, instance, address and profile, its current anchor as the
 >   parent, and the named configuration's rollup config hash and range, DA

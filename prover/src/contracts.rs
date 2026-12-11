@@ -33,10 +33,11 @@ sol! {
     /// settlement public values `L1Settlement` cannot derive from its own
     /// state. The contract fills in its network, instance, address and
     /// profile, its current anchor as the parent, and the values of the
-    /// named proof configuration.
+    /// named proof configuration. It folds `batches`, the IDs of the settled
+    /// Batches in height order, into the commitment the proof carries.
     #[derive(Debug, PartialEq, Eq)]
     struct SettlementClaim {
-        bytes32 batch;
+        bytes32[] batches;
         bytes32 replay;
         bytes32 historyCheckpointID;
         StateAnchor post;
@@ -138,12 +139,18 @@ impl From<metis_aggregation::StateAnchor> for StateAnchor {
     }
 }
 
-/// The claim `acceptRange` takes for the aggregation guest's output. The
-/// rest of what the guest commits is not submitted: `L1Settlement` builds it
-/// from its own state and the named proof configuration.
-pub fn settlement_claim(guest: &metis_aggregation::SettlementPublicValues) -> SettlementClaim {
+/// The claim `acceptRange` takes for the aggregation guest's output over
+/// `batches`, the IDs of the Batches it aggregated, in height order. The
+/// guest commits their fold; the settlement folds the IDs again and verifies
+/// the proof over the result, so a list that is not the guest's is rejected.
+/// The rest of what the guest commits is not submitted: `L1Settlement` builds
+/// it from its own state and the named proof configuration.
+pub fn settlement_claim(
+    guest: &metis_aggregation::SettlementPublicValues,
+    batches: Vec<B256>,
+) -> SettlementClaim {
     SettlementClaim {
-        batch: guest.batch,
+        batches,
         replay: guest.replay,
         historyCheckpointID: guest.historyCheckpointID,
         post: guest.post.clone().into(),
@@ -305,17 +312,20 @@ pub(crate) mod tests {
     #[test]
     fn claim_is_what_the_settlement_cannot_derive() {
         let guest = guest();
-        let claim = settlement_claim(&guest);
+        let ids = vec![B256::repeat_byte(0x21), B256::repeat_byte(0x22)];
+        let claim = settlement_claim(&guest, ids.clone());
         // Same encoding as Metis's `SettlementClaim` built field by field.
         let expected = (
-            guest.batch,
+            ids.clone(),
             guest.replay,
             guest.historyCheckpointID,
             StateAnchor::from(guest.post.clone()),
         )
             .abi_encode_params();
-        assert_eq!(claim.abi_encode(), expected);
-        assert_eq!(claim.abi_encode().len(), 13 * 32);
+        assert_eq!(claim.abi_encode_params(), expected);
+        // 13 words, the length of the list and one word for each Batch.
+        assert_eq!(claim.abi_encode_params().len(), (13 + 1 + ids.len()) * 32);
+        assert_eq!(claim.batches, ids);
         assert_eq!(metis_aggregation::StateAnchor::from(claim.post), guest.post);
         // The guest's: 11 words and two anchors.
         assert_eq!(guest.abi_encode().len(), 31 * 32);

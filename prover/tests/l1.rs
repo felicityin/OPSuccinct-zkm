@@ -433,12 +433,19 @@ async fn settlement_on_anvil() {
     post.consensusHeight = 39;
     post.consensusBlockID = keccak256(b"block 39");
     post.executionHeight = 39;
+    // Two Batches: the guest commits the fold of their IDs, and the claim
+    // names them.
+    let ids = vec![keccak256(b"first batch"), keccak256(b"second batch")];
     let guest = SettlementPublicValues {
         network,
         instance,
         profile,
         settlement,
-        batch: keccak256(b"batches"),
+        batch: metis_da_blob::settlement::chain_digest(
+            metis_da_blob::settlement::BATCHES_TAG,
+            &ids,
+        )
+        .unwrap(),
         replay: keccak256(b"replays"),
         rollupConfigHash: own.rollup_config_hash,
         rangeVkeyCommitment: own.range_vkey,
@@ -448,7 +455,7 @@ async fn settlement_on_anvil() {
         parent: anchor.clone().into(),
         post,
     };
-    let claim = settlement_claim(&guest);
+    let claim = settlement_claim(&guest, ids.clone());
     let values = contract
         .proofPublicValues(genesis_name, claim.clone())
         .call()
@@ -457,6 +464,21 @@ async fn settlement_on_anvil() {
     let committed = guest.abi_encode();
     assert_eq!(committed.len(), 31 * 32);
     assert_eq!(values.to_vec(), committed);
+    // The settlement folds the IDs in the order given, and takes no empty list.
+    let reordered = settlement_claim(&guest, vec![ids[1], ids[0]]);
+    let other = contract
+        .proofPublicValues(genesis_name, reordered)
+        .call()
+        .await
+        .unwrap();
+    assert!(check_submission(&committed, &other, true).is_err());
+    assert!(
+        contract
+            .proofPublicValues(genesis_name, settlement_claim(&guest, vec![]))
+            .call()
+            .await
+            .is_err()
+    );
     check_submission(&committed, &values, true).unwrap();
     check_submission(&committed, &values, false).unwrap();
     // A proof for another settlement, or made under other programs or from
