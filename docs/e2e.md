@@ -3,67 +3,91 @@
 A record of settling Metis Batches on a local L1 devnet with real Ziren
 proofs, made on a GPU and verified on chain by the Groth16 verifier.
 
-The first part is the run of 2026-12-10: four programs (DA, signature,
+[Result](#result) is the run of 2026-12-10: four programs (DA, signature,
 range, aggregation), a settlement that takes a claim and the name of a proof
-configuration, and Blob coverage checked in the proof. The sections after
-[Earlier runs](#earlier-runs) were made on 2026-12-09 with three programs
-and have not been repeated.
+configuration, and Blob coverage checked in the proof. Where a case was run
+more than once, only the latest run is recorded.
+[A full Batch](#a-full-batch) is of an earlier devnet of the same day, and
+[Earlier measurements](#earlier-measurements) of 2026-12-09.
 
 ## Result
 
-Two settlements on one devnet, both through
-`L1Settlement.acceptRange(configName, claim, proof)`:
+Three settlements on one devnet, each through
+`L1Settlement.acceptRange(configName, claim, proof)`. Three proof
+configurations were approved in turn, all with the same five values and the
+same implementation:
 
-| | Settlement A | Settlement B |
-| --- | --- | --- |
-| Batches | 1 (heights 1..=2) | 3 (heights 3, 4 and 5), one `acceptRange` |
-| Proof configuration | The first one approved | A second one, approved between the two |
-| State proofs start from | Genesis | The accepted height 2 (`metis_getReplayParent`) |
-| Transaction status | Success | Success |
-| Gas used | 1,290,873 | 1,206,134 |
-| Calldata | 804 bytes | 804 bytes |
-| Signed transaction (type 2) | 912 bytes | 912 bytes |
-| `latestAcceptedHeight` after | 2 | 5 |
+| | Settlement A | Settlement B | Settlement C |
+| --- | --- | --- | --- |
+| Batches | 1 (heights 1..=2) | 1 (height 3) | 2 (heights 4 and 5) |
+| Proof configuration | 1, the current one | 2, the previous one, in its overlap | 3, the current one |
+| Transaction status | Success | Success | Success |
+| Gas used | 1,290,897 | 1,207,019 | 1,206,146 |
+| Calldata | 804 bytes | 804 bytes | 804 bytes |
+| `latestAcceptedHeight` after | 2 | 3 | 5 |
 
-The calldata is the same for one Batch and for three: selector 4,
+The calldata does not depend on the number of Batches: selector 4,
 configuration name 32, claim 416, offset and length of the proof 64, Groth16
-proof 260, padded to 288.
+proof 260, padded to 288. The signed transaction (type 2) is 912 bytes.
+Settlements B and C start their state proofs from the accepted height
+(`metis_getReplayParent`).
 
 The gas is that of the devnet's fork, which is past Osaka; see
 [Gas under Osaka](#gas-under-osaka).
 
-Proving on one RTX 5090. Times are measured by the proving process, cycles
-are the GPU server's:
+What was checked, in the order of the run:
+
+| Case | Outcome |
+| --- | --- |
+| The node has no signed record of height 2 (`metis_getReplayInput` answered through a proxy that removes it), `MAX_ATTEMPTS=2` | The signature request fails twice with `the Metis node has no signed record of height 2 (it recovered the height without signatures), so the signatures of the Batch cannot be proven from this node`, then `request failed too often; not retrying`. Nothing is sent; `latestAcceptedHeight` stays 0 |
+| Settlement A's call with one byte of the proof changed | Reverts with `InvalidRange` |
+| Configuration 2 approved, configuration 1 to retire an hour later | Implementation and `settlementProfile()` unchanged |
+| The service started under configuration 1 after that hour | Stops at start: `the settlement accepts no proof configuration named …: it was never approved, or has retired` |
+| Configuration 3 approved, configuration 2 to retire two hours later; the service under configuration 2 | Warns `the proof configuration is being replaced: the settlement rejects proofs under it from this L1 timestamp`, and settles B |
+| `retireProofConfig(configuration 2, now)`; the service started under it | Stops at start with the message above |
+| Settlement C's call under configuration 2, under configuration 1, and under a name never approved | Each reverts with `InvalidRange` |
+| The Accepted records of A, B and C given to Metis's `tools/da/accepted-evidence.mjs` (`accepted-demand`) with the route file of step 4 | `L1AcceptedFinalityVerifier.isAcceptedFinalized` goes from false to true for each |
+
+The three calls of the last but one row, and the changed proof, are the
+settlement's own calldata sent again as `eth_call` at the block before it,
+from the prover's address, with the name or one proof byte replaced. The
+unchanged calldata succeeds there.
+
+Proving on one RTX 5090. Times are measured by the service, cycles are the
+GPU server's. Its log does not name the request, so each cycle count was
+matched to a proof by the order the service finished them, one at a time:
 
 | Proof | Kind | Cycles | Time |
 | --- | --- | --- | --- |
-| DA, 1..=2 | compressed | 6,422,356 | 26 s, the first proof after the GPU server started |
-| Signature, 1..=2 | compressed | 42,422,343 | 8 s |
-| State, 1..=2 | compressed | 74,284,360 | 12 s |
-| Aggregation of 1 Batch | Groth16 | 2,025,815 | 104 s |
-| DA, 3, 4, 5 | compressed | 266,989,366, 6,029,613, 50,381,681 | 18 s, 6 s, 10 s |
-| Signature, 3, 4, 5 | compressed | 35,795,705, 17,055,457, 48,725,171 | 6 s each |
-| State, 3, 4, 5 | compressed | 522,505,348, 41,231,657, 150,236,056 | 30 s, 8 s, 16 s |
-| Aggregation of 3 Batches | Groth16 | 6,473,718 | 132 s |
+| DA, 1..=2 | compressed | 6,421,656 | 8 s |
+| Signature, 1..=2 | compressed | 42,422,242 | 8 s |
+| State, 1..=2 | compressed | 74,154,941 | 10 s |
+| Aggregation, A | Groth16 | 3,481,763 | 136 s |
+| DA, 3, 4, 5 | compressed | 266,988,642, 6,029,359, 50,380,933 | 18 s, 6 s, 8 s |
+| Signature, 3, 4, 5 | compressed | 35,794,866, 17,054,793, 48,724,533 | 6 s, 6 s, 8 s |
+| State, 3, 4, 5 | compressed | 522,427,783, 41,247,064, 150,127,616 | 30 s, 8 s, 16 s |
+| Aggregation, B | Groth16 | 60,320,498 | 128 s |
+| Aggregation, C | Groth16 | 63,786,652 | 80 s |
 
-The GPU server's log does not name the request, so each cycle count was
-matched to a proof by the order the service finished them, one at a time.
-These Batches are small, one blob each. For a Batch filled to capacity see
-[A full Batch](#a-full-batch).
+These Batches are small, one blob each; for a Batch filled to capacity see
+[A full Batch](#a-full-batch). The aggregations of B and C took about twenty
+times the cycles of A, with no longer proving time. They were made when the L1
+chain was about 4,700 blocks long, against a few hundred for the others;
+whether that is the cause was not looked into.
 
-Both settlements succeeded at the first attempt. What the run shows:
+What differed from the plan:
 
-- The service against a real Metis node's replay RPC. Every height had its
-  signed record.
-- The signature program, and the aggregation verifying a DA, a signature and
-  a range proof per Batch.
-- The service's check of the named configuration at start, and the
-  comparison of the proof's public values with the settlement's
-  `proofPublicValues` before sending.
-- Several Batches folded into one claim, with the state proofs resumed from
-  the accepted parent.
-- A second proof configuration approved with the implementation unchanged;
-  see [Steps](#steps).
+- **The overlap ran out.** Settlement B was meant to be made under
+  configuration 1 in its overlap. The service was stopped and started again
+  within two minutes, the second one stopped with `another prover holds the
+  lock for this settlement contract` (a stopped service leaves its lock for
+  120 seconds), and the hour passed before this was noticed. Configuration 3
+  was approved instead, which made configuration 2 the previous one.
+- **Failures counted across a restart were not checked.** The restart meant
+  to show it met the same lock.
+- **The evidence tool needs the record's height.** Its demand file takes
+  `height` next to `acceptedID`, `settlement`, `instance`, `network` and
+  `blockNumber`.
 
 ## Setup
 
@@ -82,14 +106,16 @@ and the database, and wrote each proof request to a directory shared with
 the job ([Run](../prover/README.md#run), `spool`).
 
 Program values of this run, as the service logs them at start
-(`programs set up`). The first four depend only on the guest ELFs:
+(`programs set up`). The first four depend only on the guest ELFs, which
+were built against a Metis tree that derives the DA gas price from the
+parent state:
 
 | | |
 | --- | --- |
-| DA key commitment | `0x68723a454cff85483ccc58d86514d57a07927c135c832a8f76e59db904fdb5c4` |
-| Signature key commitment | `0x167bab8c1066af37100498ef3e32714b0efd58fe6913683a6ee070b356fd5c47` |
-| Range key commitment | `0x24b47b4d6f8d15ce7e28c05049903fdb541ee0383330a5892f53fbae4a5a36fe` |
-| Aggregation key | `0x003198229095a94d6d534be8763b61c8afa9c19827cd33a5df1c04ba62be320f` |
+| DA key commitment | `0x768edfe65598f6e42b76a263663b5b4a7e48cff8370aa7544b908512148a6e09` |
+| Signature key commitment | `0x7097c828701d56ae05b310a46769be20772e5747540d79e716016da37671f7a7` |
+| Range key commitment | `0x673e06b34b227e85529983fb60fc8ab97d91dacd661efa326d05ddd64fb92df0` |
+| Aggregation key | `0x00da92fcfa67a57bdfa53c8ee9d993b0c70d9a458459960ec6e82f3b7c916010` |
 
 The fifth, the rollup configuration hash, is the devnet's.
 
@@ -125,19 +151,25 @@ The fifth, the rollup configuration hash, is the devnet's.
 7. **Settlement A.** Start the service with `PROOF_CONFIG_NAME=name1` and
    `MIN_SETTLEMENT_BATCHES=1`. It proves DA, signature and state,
    aggregates, and sends `acceptRange`.
-8. **Second configuration.** Stop the service and call
+8. **Next configuration.** Stop the service and call
    `ProxyAdmin.upgradeAndCall(proxy, implementation,
-   approveProofConfig(name2, the same five values, now + 1 hour))` with the
-   **same** implementation address. After it the implementation slot and
+   approveProofConfig(name2, the same five values, previousRetiresAt))` with
+   the **same** implementation address. After it the implementation slot and
    `settlementProfile()` are unchanged, `currentProofConfig()` is `name2`,
-   `previousProofConfig()` is `name1` with that retirement time, and
-   `latestAcceptedHeight` is still 2.
-9. **Settlement B.** Publish three more Batches of one height each and start
-   the service with `PROOF_CONFIG_NAME=name2` and
-   `MIN_SETTLEMENT_BATCHES=3`. It proves each Batch's DA, signature and
-   state, the state proofs resuming from the accepted height, waits for a
-   checkpoint not older than the last publication, aggregates the three and
-   sends one `acceptRange`.
+   and `previousProofConfig()` is `name1` with that retirement time. The
+   third configuration was approved the same way.
+9. **Settlement B.** Publish the Batch of height 3 and start the service
+   under the previous configuration. It warns that the configuration is
+   being replaced, proves, and settles.
+10. **Retirement and settlement C.**
+    `upgradeAndCall(proxy, implementation, retireProofConfig(name, now))`
+    for the previous configuration, publish the Batches of heights 4 and 5,
+    and start the service under the current configuration with
+    `MIN_SETTLEMENT_BATCHES=2`. It waits for a checkpoint not older than the
+    last publication, aggregates the two and sends one `acceptRange`.
+11. **Finality.** Register a checkpoint past each settlement and run
+    `node tools/da/accepted-evidence.mjs <work> accepted-demand <acceptedID>`
+    in the Metis tree for each Accepted record.
 
 ## A full Batch
 
@@ -168,9 +200,8 @@ with that order.
   cannot be split across cards: the aggregation takes one signature proof per
   Batch.
 - **The DA proof costs more than the earlier program's.** That one took 142
-  to 179 million cycles for a full Batch
-  ([earlier run](#a-full-batch-earlier-programs)). Where the difference comes
-  from was not looked into.
+  to 179 million cycles for a full Batch, proven alone on 2026-12-09. Where
+  the difference comes from was not looked into.
 - **Device memory.** The highest memory in use the GPU server logged was
   about 24 GB of the card's 32 GB. It logged `CUDA Error out of memory`
   twice, in one second, each followed by a 4608 MiB block served as two of
@@ -184,8 +215,8 @@ with that order.
 - **The route file after the verifier upgrade.** Metis's submitter checks the
   settlement's implementation address and code hash against its route file.
   After step 4 the file needs the new implementation, its code hash and the
-  new verifier, or no further Batch can be prepared. Step 8 changes none of
-  them.
+  new verifier, or no further Batch can be prepared. Steps 8 and 10 change
+  none of them.
 - **A bucket made by hand.** Metis's archive fixture creates the DA archive
   bucket with `curl --aws-sigv4`. curl 7.81 does not send the
   `x-amz-content-sha256` header the archive server requires, so the fixture
@@ -214,11 +245,11 @@ with that order.
 By the run of 2026-12-10:
 
 - A full Batch through `acceptRange` with a configuration name.
-- A proof under the previous configuration during its overlap, and after
-  its retirement. Metis's contract tests cover both.
-- A height whose signed record the node does not have, and a proof the
-  verifier rejects.
-- `L1AcceptedFinalityVerifier` and the bridges after step 8.
+- The bridges after a configuration is approved; of
+  `L1AcceptedFinalityVerifier` only the authentication of Accepted records.
+- A proof under a configuration that is still in its overlap when the next
+  one is approved. Metis's contract tests cover the configurations.
+- The count of a request's failures kept across a restart of the service.
 
 By any run:
 
@@ -228,111 +259,12 @@ By any run:
 - reth as the L1 execution node.
 - The proving network backend.
 
-## Earlier runs
+## Earlier measurements
 
-The sections below are of 2026-12-09, with three programs (no signature
-program) and signed records in the Blobs. Their figures were not measured
-again. With those programs the same two settlements, one Batch and then
-three, used 1,288,181 and 1,203,442 gas.
-
-### Changes made because of those runs
-
-- The `spool` backend and `spool-prove`, to prove inside a job without
-  network.
-- An aggregation's failures are counted under its checkpoint, and a request
-  whose input could not be read is not counted as an attempt. Before, three
-  failures on a pruned checkpoint stopped the aggregation for good.
-- `spool-prove` proves each request in a child process and answers for a
-  child that died. The Groth16 prover aborts the process on the error above,
-  which left the service waiting.
-
-## State proofs resumed inside a Batch
-
-A third devnet held one Batch of heights 1..=5. With `STATE_PROOF_HEIGHTS=2`
-the service proved its state in three ranges, the second and third resuming
-inside the Batch from `metis_getReplayParent`, and aggregated them with the
-DA proof:
-
-| Proof | Kind | Time |
-| --- | --- | --- |
-| DA, heights 1..=5 | compressed | 67 s, the first proof after the GPU server started |
-| State, 1..=2 | compressed | 9 s |
-| State, 3..=4, resumed after 2 | compressed | 30 s |
-| State, 5, resumed after 4 | compressed | 13 s |
-| Aggregation of 1 Batch in 3 ranges | Groth16 | 133 s |
-
-`acceptRange` succeeded with 1,288,205 gas and 804 bytes of calldata, and
-`latestAcceptedHeight` moved to 5. Height 5 is the one with a rejected
-candidate.
-
-## A full Batch, earlier programs
-
-A second devnet held one Batch filled to capacity: heights 1..=39, 133
-blobs, published in full. The service split it into one DA proof (17 MB of
-input) and four state proofs (heights 1..=10, 11..=20, 21..=30, 31..=39),
-the last three resuming inside the Batch. The limit is 16 MiB of encoded
-Batch, which is 133 blobs of 126,976 bytes.
-
-No proof of it was made in that run. The GPU server ran out of device memory on the
-32 GB card, in the DA proof and in the state proof of heights 1..=10:
-
-```
-CUDA Error out of memory
-... live_mib=30503; in flight: [core shard 71 (precompile code=BLS12381_FP_ADD events=463392 ...)]
-```
-
-Smaller shards did not help. The DA proof failed at the same kind of shard
-with about 29 GB live each time:
-
-| `SHARD_SIZE` | `ELEMENT_THRESHOLD` | `SHARD_BATCH_SIZE` | Events in the failing shard |
-| --- | --- | --- | --- |
-| 2^24 (default) | default | 4 | 463,392 |
-| 2^22 | 200,000,000 | 4 | 191,168 |
-| 2^21 | 50,000,000 | 1 | 34,080 |
-
-The memory in use does not follow the size of the shard being proven, so
-this looks like a limit of the GPU prover on a program with this many
-BLS12-381 field operations, not of the settings. Not tried: another version
-of the GPU server, a card with more memory, the CPU prover.
-
-The DA program then took 4.91 billion cycles for this Batch. It was reduced
-afterwards to 142 million (see [`guest/da`](../guest/da/README.md)), and the
-DA proof of a full Batch was made on the same kind of card, with the default
-shard settings. It was proven alone, from the Batch of Metis
-`spec/testvectors/settlement-capacity/history.tar.gz`, not through the
-service on a devnet:
-
-| Batch content | Cycles | Compressed proof |
-| --- | --- | --- |
-| The archive's, mostly zero bytes | 142,088,588 | 63 s, the first proof after the GPU server started |
-| Pseudo-random bytes | 179,360,096 | 39 s |
-
-Both proofs verify under the program's key. The highest memory in use the
-GPU server logged was about 16 GB.
-
-The whole run was then repeated on a new devnet with the three programs
-rebuilt, and the full Batch was settled:
-
-| Proof | Kind | Time |
-| --- | --- | --- |
-| DA, heights 1..=39, 133 blobs | compressed | 54 s, the first proof after the GPU server started |
-| State, 1..=10 | compressed | 30 s |
-| State, 11..=20, resumed after 10 | compressed | 28 s |
-| State, 21..=30, resumed after 20 | compressed | 72 s |
-| State, 31..=39, resumed after 30 | compressed | 62 s |
-| Aggregation of 1 Batch in 4 ranges | Groth16 | 122 s |
-
-`acceptRange` succeeded with 1,288,193 gas and 804 bytes of calldata, and
-`latestAcceptedHeight` moved to 39. No proof ran out of device memory; the
-highest memory in use the GPU server logged was about 20 GB. The first
-attempt of the first run failed at the state proof of heights 1..=10 as
-well; which change removed that failure was not looked into.
-
-The first try of this run stopped before any proof: publishing the 133 blobs
-timed out after 16 of the 133 publication transactions (`context deadline
-exceeded`). A second try on a fresh devnet published them all. The
-aggregation then waited for a later checkpoint, because the GPU job had
-queued for a card and the first checkpoint's state was pruned by then.
+The two sections below are of 2026-12-09, with three programs (no signature
+program) and signed records in the Blobs. They use the settlement of a full
+Batch made then, which took 1,288,193 gas on the devnet. They were not
+measured again.
 
 ## Gas under Osaka
 
