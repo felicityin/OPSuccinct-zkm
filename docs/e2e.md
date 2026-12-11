@@ -105,20 +105,6 @@ network. The service therefore ran on the host, where it reaches the nodes
 and the database, and wrote each proof request to a directory shared with
 the job ([Run](../prover/README.md#run), `spool`).
 
-Program values of this run, as the service logs them at start
-(`programs set up`). The first four depend only on the guest ELFs, which
-were built against a Metis tree that derives the DA gas price from the
-parent state:
-
-| | |
-| --- | --- |
-| DA key commitment | `0x768edfe65598f6e42b76a263663b5b4a7e48cff8370aa7544b908512148a6e09` |
-| Signature key commitment | `0x7097c828701d56ae05b310a46769be20772e5747540d79e716016da37671f7a7` |
-| Range key commitment | `0x673e06b34b227e85529983fb60fc8ab97d91dacd661efa326d05ddd64fb92df0` |
-| Aggregation key | `0x00da92fcfa67a57bdfa53c8ee9d993b0c70d9a458459960ec6e82f3b7c916010` |
-
-The fifth, the rollup configuration hash, is the devnet's.
-
 ## Steps
 
 1. **Devnet and first Batch.** Start the L1 devnet, deploy the Metis L1
