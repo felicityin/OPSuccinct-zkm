@@ -17,12 +17,12 @@ anyhow = "1"
 metis-da-blob = { git = "https://github.com/metisl2/metis", rev = "157a98c4243431f350adee215e8da4361754029c" }
 metis-protocol = { git = "https://github.com/metisl2/metis", rev = "157a98c4243431f350adee215e8da4361754029c" }
 metis-execution-stf = { git = "https://github.com/metisl2/metis", rev = "157a98c4243431f350adee215e8da4361754029c" }
-zkm-pcs = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
-zkm-prover = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
-zkm-core-machine = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
-zkm-core-executor = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
-zkm-recursion-core = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
-zkm-primitives = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
+zkm-pcs = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
+zkm-prover = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
+zkm-core-machine = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
+zkm-core-executor = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
+zkm-recursion-core = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
+zkm-primitives = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }
 p3-field = { git = "https://github.com/ProjectZKM/Plonky3" }
 p3-keccak = { git = "https://github.com/ProjectZKM/Plonky3" }
 p3-symmetric = { git = "https://github.com/ProjectZKM/Plonky3" }

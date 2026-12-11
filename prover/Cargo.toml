@@ -41,4 +41,4 @@ ssz = { package = "ethereum_ssz", version = "0.10" }
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2" }
+zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603" }

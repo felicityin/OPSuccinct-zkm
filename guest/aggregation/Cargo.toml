@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 metis-aggregation = { path = "../../crates/aggregation" }
 # Same Ziren branch as the root workspace pin (scripts/check-dependencies.py).
-zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "f3e69bb210ff63ebe9389d2c00e449621341c0f2", features = ["verify"] }
+zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren.git", rev = "bf52dad99d39e0645d9569fb1951383b16d96603", features = ["verify"] }
 # Public values digests of the verified sub-proofs (Ziren sha256 precompile patch below).
 sha2 = "0.10"
 # `keccak256` calls the `native_keccak256` hook in src/main.rs (Ziren keccak precompile).

@@ -123,7 +123,8 @@ fixed metadata and AIR while retaining proof values as runtime inputs. Unsupport
 AIR or suites reject. Marker values identify inputs; they are not proof witnesses.
 The metadata lists the root-digest input positions (`digest_inputs`); the
 Poseidon2 program operation carries that explicit field list rather than a
-contiguous range.
+contiguous range. It also holds the shrink machine's row variables
+(`log_row_count`), which the shrink key fixes; the compiler reads them there.
 
 The separate `wire::Profile` codec pins shape and canonical field/hash traversal.
 Its Raw/Shared/Dag modes preserve the full proof. The generated entry also supports
