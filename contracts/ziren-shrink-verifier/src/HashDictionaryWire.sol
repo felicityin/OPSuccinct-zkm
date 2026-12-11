@@ -8,8 +8,48 @@ pragma solidity ^0.8.30;
 /// Mode 3 first encodes fields as BE16 runs: high bit set copies count literal
 /// LE32 fields; high bit clear emits count zero fields. Hash commands are
 /// unchanged. Both transports reconstruct the complete original raw packet.
+/// Mode 5 uses the same field runs in front of a depth-first packet.
 library HashDictionaryWire {
     error InvalidHashDictionary();
+
+    /// Copies the header and expands the field runs that follow it into the
+    /// packet at `packetOffset` of `context`; returns the encoded offset just
+    /// past the last field command. The header keeps its submitted mode byte.
+    function decodeFieldRuns(bytes calldata encoded, bytes memory context, uint256 packetOffset, uint256 fields)
+        internal pure returns (uint256 next)
+    {
+        if (encoded.length < 38 || packetOffset > context.length || 38 + 4 * fields > context.length - packetOffset)
+            revert InvalidHashDictionary();
+        bytes4 dictionaryError = InvalidHashDictionary.selector;
+        assembly ("memory-safe") {
+            let dst := add(add(context, 32), packetOffset)
+            let end := add(encoded.offset, encoded.length)
+            calldatacopy(dst,encoded.offset,38)
+            let at:=add(encoded.offset,38)
+            for{let done:=0}lt(done,fields){}{
+                if gt(add(at,2),end){mstore(0,dictionaryError) revert(0,4)}
+                let command:=shr(240,calldataload(at))
+                at:=add(at,2)
+                let count:=and(command,0x7fff)
+                if or(iszero(count),gt(count,sub(fields,done))){mstore(0,dictionaryError) revert(0,4)}
+                let size:=mul(count,4)
+                let target:=add(add(dst,38),mul(done,4))
+                switch and(command,0x8000)
+                case 0 {
+                    // Out-of-calldata copies explicitly zero owned memory,
+                    // including buffers which held earlier scratch values.
+                    calldatacopy(target,calldatasize(),size)
+                }
+                default {
+                    if gt(size,sub(end,at)){mstore(0,dictionaryError) revert(0,4)}
+                    calldatacopy(target,at,size)
+                    at:=add(at,size)
+                }
+                done:=add(done,count)
+            }
+            next:=sub(at,encoded.offset)
+        }
+    }
 
     function decodeInto(bytes calldata encoded, bytes memory context, uint256 packetOffset, uint256 fields, uint256 hashes)
         internal pure
@@ -18,39 +58,14 @@ library HashDictionaryWire {
         bool zeroRuns=encoded.length>=38 && encoded[5]==0x03;
         if (hashes > 32768 || encoded.length < (zeroRuns?38:prefix) || packetOffset > context.length
             || prefix + 32 * hashes > context.length - packetOffset) revert InvalidHashDictionary();
+        uint256 next = zeroRuns ? decodeFieldRuns(encoded, context, packetOffset, fields) : prefix;
         bytes4 dictionaryError = InvalidHashDictionary.selector;
         assembly ("memory-safe") {
             let dst := add(add(context, 32), packetOffset)
             let start := add(dst, prefix)
-            let at := add(encoded.offset, prefix)
+            let at := add(encoded.offset, next)
             let end := add(encoded.offset, encoded.length)
-            switch zeroRuns
-            case 0 {calldatacopy(dst, encoded.offset, prefix)}
-            default {
-                calldatacopy(dst,encoded.offset,38)
-                at:=add(encoded.offset,38)
-                for{let done:=0}lt(done,fields){}{
-                    if gt(add(at,2),end){mstore(0,dictionaryError) revert(0,4)}
-                    let command:=shr(240,calldataload(at))
-                    at:=add(at,2)
-                    let count:=and(command,0x7fff)
-                    if or(iszero(count),gt(count,sub(fields,done))){mstore(0,dictionaryError) revert(0,4)}
-                    let size:=mul(count,4)
-                    let target:=add(add(dst,38),mul(done,4))
-                    switch and(command,0x8000)
-                    case 0 {
-                        // Out-of-calldata copies explicitly zero owned memory,
-                        // including buffers which held earlier scratch values.
-                        calldatacopy(target,calldatasize(),size)
-                    }
-                    default {
-                        if gt(size,sub(end,at)){mstore(0,dictionaryError) revert(0,4)}
-                        calldatacopy(target,at,size)
-                        at:=add(at,size)
-                    }
-                    done:=add(done,count)
-                }
-            }
+            if iszero(zeroRuns) {calldatacopy(dst, encoded.offset, prefix)}
             mstore8(add(dst, 5), 0) // Restore the original raw-mode header.
             for { let i := 0 } lt(i, hashes) {} {
                 if gt(add(at, 2), end) {mstore(0, dictionaryError) revert(0, 4)}

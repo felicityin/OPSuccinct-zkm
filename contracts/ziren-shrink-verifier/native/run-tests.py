@@ -261,9 +261,10 @@ if manifest.get('dfs_merkle'):
         invalid.append(changed(at-1,dfs_packet[at-1]^1))
     assert at==len(dfs_packet) and all(bad!=dfs_packet for bad in invalid)
     for i,bad in enumerate(invalid):(a.build/f'dfs-invalid-{i}.bin').write_bytes(bad)
+    noncanonical=[]
     for i,(field,value) in enumerate((field,value) for field in leaf_fields for value in (0x7f000001,0xffffffff)):
         bad=bytearray(dfs_packet);bad[38+4*field:42+4*field]=value.to_bytes(4,'little')
-        (a.build/f'dfs-noncanonical-{i}.bin').write_bytes(bytes(bad))
+        noncanonical.append(bytes(bad));(a.build/f'dfs-noncanonical-{i}.bin').write_bytes(bytes(bad))
     added='''
     function testDepthFirstCompleteProof() public {
         bytes memory dfs=vm.readFileBinary(string.concat(vm.envString("NATIVE_BUILD"),"/dfs.bin"));
@@ -284,6 +285,38 @@ if manifest.get('dfs_merkle'):
         }
     }
 '''.replace('INVALID_COUNT',str(len(invalid))).replace('NONCANONICAL_COUNT',str(2*len(leaf_fields)))
+    if manifest.get('zero_run_fields'):
+        nf=meta['field_count']
+        dfs_zero=dfs_transport.with_field_runs(dfs_packet,nf)
+        (a.build/'dfs-zero.bin').write_bytes(dfs_zero)
+        def zero_changed(at,value):
+            b=bytearray(dfs_zero);b[at]=value;return bytes(b)
+        zero_invalid=[dfs_transport.with_field_runs(bad,nf) for bad in invalid if bad[5]==4]
+        zero_invalid+=[zero_changed(5,4),dfs_zero[:38]+bytes(2)+dfs_zero[40:],dfs_zero+b'\0',dfs_zero[:-1]]
+        assert all(bad!=dfs_zero for bad in zero_invalid)
+        for i,bad in enumerate(zero_invalid):(a.build/f'dfs-zero-invalid-{i}.bin').write_bytes(bad)
+        for i,bad in enumerate(noncanonical):(a.build/f'dfs-zero-noncanonical-{i}.bin').write_bytes(dfs_transport.with_field_runs(bad,nf))
+        added+='''
+    function testDepthFirstZeroRunCompleteProof() public {
+        string memory build=vm.envString("NATIVE_BUILD");
+        bytes memory packed=vm.readFileBinary(string.concat(build,"/dfs-zero.bin"));
+        require(packed.length<vm.readFileBinary(string.concat(build,"/dfs.bin")).length,"mode-5 packet is not shorter");
+        require(nativeVerifier.verify(packed,digest),"mode-5 full proof");
+        rejectNative(packed,bytes32(uint256(digest)^1));
+    }
+    function testDepthFirstZeroRunMutationsRejected() public {
+        string memory build=vm.envString("NATIVE_BUILD");
+        for(uint256 i;i<INVALID_COUNT;++i)rejectNative(vm.readFileBinary(string.concat(build,"/dfs-zero-invalid-",vm.toString(i),".bin")),digest);
+    }
+    function testDepthFirstZeroRunFieldsCheckedBeforeKernelCalls() public {
+        string memory build=vm.envString("NATIVE_BUILD");
+        for(uint256 i;i<NONCANONICAL_COUNT;++i){
+            bytes memory bad=vm.readFileBinary(string.concat(build,"/dfs-zero-noncanonical-",vm.toString(i),".bin"));
+            (bool ok,bytes memory error)=address(nativeVerifier).staticcall(abi.encodeCall(nativeVerifier.verify,(bad,digest)));
+            require(!ok && error.length==4 && bytes4(error)==bytes4(keccak256("InvalidFieldBuffer()")),"mode-5 canonicality was not checked before kernels");
+        }
+    }
+'''.replace('INVALID_COUNT',str(len(zero_invalid))).replace('NONCANONICAL_COUNT',str(len(noncanonical)))
     end=native_test.rfind('}');native_test=native_test[:end]+added+native_test[end:]
 (tests/'NativeTerminal.t.sol').write_text(native_test+extra_contracts)
 if manifest.get('packed_canonical'):

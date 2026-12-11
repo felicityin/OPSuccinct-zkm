@@ -11,6 +11,9 @@ The query indices are the verifier's own: the reference model runs the
 approved program, then the WHIR tail's transcript (whir_aot.py) is replayed up
 to each round's queries. Every tree's root is recomputed with the verifier's
 checks before the packet is returned.
+
+Mode 5 is a mode-4 packet whose fields are sent as the field runs of mode 3
+(transport.py): runs of zero fields cost two bytes each.
 """
 import argparse
 import importlib.util
@@ -22,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from reference import Reference, kh  # noqa: E402
 from wire import parse  # noqa: E402
+from transport import field_runs  # noqa: E402
 
 
 def load(fixtures):
@@ -180,15 +184,26 @@ def encode(module, manifest, c, raw, output):
     return packet, shape
 
 
+def with_field_runs(packet, fields, minimum=8):
+    """The mode-5 packet of a mode-4 packet."""
+    if len(packet) < 38 + 4 * fields or packet[5] != 4:
+        raise ValueError('not a mode-4 packet')
+    return packet[:5] + b'\x05' + packet[6:38] + field_runs(packet, fields, minimum) + packet[38 + 4 * fields:]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--fixtures', type=Path, required=True)
     ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--zero-runs', action='store_true', help='write mode 5: the fields as field runs')
     a = ap.parse_args()
     module, manifest, c = load(a.fixtures)
     raw = (a.fixtures / 'raw.bin').read_bytes()
     output = bytes.fromhex(json.loads((a.fixtures / 'compiled/statement.json').read_text())['output_digest'][2:])
     packet, shape = encode(module, manifest, c, raw, output)
+    if a.zero_runs:
+        packet = with_field_runs(packet, c.meta['field_count'])
+        shape['packet_bytes'] = len(packet)
     a.out.write_bytes(packet)
     print(json.dumps(shape))
 

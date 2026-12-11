@@ -49,18 +49,22 @@ bytes and the verification transaction is cheaper; deployment is unchanged:
 
 Depth-first packets (mode 4, `measure.py --dfs-merkle`) replace the per-query
 Merkle paths with one multiproof per WHIR tree, so a sibling shared by several
-queries is sent once. Measured with a build that accepts every mode, on a proof
-from Ziren 2.2.0 whose raw packet also has 256,030 bytes:
+queries is sent once. Mode 5 (`measure.py --dfs-merkle --zero-runs`) is a
+mode-4 packet whose fields are the field runs of mode 3. Measured with a build
+that accepts every mode, on a proof from Ziren 2.2.0 whose raw packet also has
+256,030 bytes:
 
 | Packet | Bytes | Verification transaction | of which calldata |
 | --- | --- | --- | --- |
-| Raw | 256,030 | 16,006,550 | 3,938,020 |
-| Zero runs and hash dictionary | 221,926 | 15,826,818 | 3,474,892 |
-| Depth-first | 213,374 | 15,461,091 | 3,257,396 |
+| Raw | 256,030 | 16,006,768 | 3,938,020 |
+| Zero runs and hash dictionary | 221,926 | 15,827,347 | 3,474,892 |
+| Depth-first | 213,374 | 15,461,339 | 3,257,396 |
+| Depth-first with field runs | 206,456 | 15,443,627 | 3,230,864 |
 
-Deployment of all modules is 148,333,183 gas. Accepting mode 4 adds 706,073 of
-it (a 20,373-byte WHIR tail instead of 17,364) and 2,113 gas to the
-verification of a raw packet.
+Deployment of all modules is 148,508,893 gas. Accepting modes 4 and 5 adds
+881,783 of it (a 20,373-byte WHIR tail instead of 17,364 and a 9,814-byte entry
+instead of 8,739) and 2,331 gas to the verification of a raw packet. Field runs
+save little on top of mode 4 because zero calldata bytes already cost 4 gas.
 
 The measurements above call the terminal's `verify` directly. On chain, Metis
 settlement (`L1Settlement.acceptRange`) reaches it through `ZKMVerifierGateway` and
@@ -143,7 +147,9 @@ only with an equal leaf, and zero padding. It then hashes each tree up from its
 leaves and requires every stream word to be read exactly once.
 `native/dfs_transport.py` writes the packet: it runs the approved program in the
 reference model, replays the tail's transcript to get the query indices and
-recomputes every root before writing. Full 256-bit hashes and proof equations
+recomputes every root before writing. For a mode-5 packet the entry expands the
+field runs and checks the fields before the proof cache, as for mode 3, and
+writes mode byte 4 into the context, so the tail sees the mode-4 context. Full 256-bit hashes and proof equations
 are retained. The protocol domain `ziren-keccak-wire-profile-v1` is unchanged by
 the directory rename; approved profiles still depend on the key descriptor.
 

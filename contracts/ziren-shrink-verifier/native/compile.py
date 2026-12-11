@@ -866,27 +866,58 @@ def dfs_entry(source,c):
     The stream (sorted query order, then siblings) goes into the unchanged
     context's path region after one word count; every other context offset
     stays the same. The context keeps mode byte 4, which selects the
-    depth-first walk in the tail.
+    depth-first walk in the tail. With field runs (mode 3) the entry also
+    accepts mode 5, a mode-4 packet whose fields are field runs; its fields
+    are expanded and checked before the proof cache and its context is the
+    mode-4 context.
     """
     nf=c.meta['field_count'];first,count,runs=dfs_path_layout(c)
-    fixed=38+4*nf+32*sum(n for _,n in runs)
+    zero_runs=getattr(c,'zero_run_fields',False)
+    kept=32*sum(n for _,n in runs);fixed=38+4*nf+kept
     modes=[line for line in source.splitlines() if line.strip().startswith('if(wire[5]!=0x00 && wire[5]!=0x02')]
     assert len(modes)==1 and modes[0].endswith(') revert InvalidPacket();')
-    source=source.replace(modes[0],modes[0].removesuffix(') revert InvalidPacket();')+' && wire[5]!=0x04) revert InvalidPacket();',1)
+    accepted=' && wire[5]!=0x04 && wire[5]!=0x05' if zero_runs else ' && wire[5]!=0x04'
+    source=source.replace(modes[0],modes[0].removesuffix(') revert InvalidPacket();')+accepted+') revert InvalidPacket();',1)
     before=f'if(wire[5]==0x00 && wire.length!={c.wire_bytes}) revert InvalidPacket();'
     assert source.count(before)==1
     source=source.replace(before,before+f'\n   if(wire[5]==0x04 && (wire.length<{fixed} || (wire.length-{fixed})%32!=0 || (wire.length-{fixed})/32>{count-1})) revert InvalidPacket();',1)
+    field_end=f'{38+4*nf}'
+    if zero_runs:
+        before=f'if(wire[5]!=0x03) Wire.validateFields(wire,38,{nf});'
+        assert source.count(before)==1
+        source=source.replace(before,f'if(wire[5]!=0x03 && wire[5]!=0x05) Wire.validateFields(wire,38,{nf});',1)
+        before=f'     Wire.validateMemoryFields(context,{c.packet+38},{nf});\n   }}\n'
+        assert source.count(before)==1
+        expanded=f'''   uint256 fieldEnd={38+4*nf};
+   if(wire[5]==0x05) {{
+     fieldEnd=Dictionary.decodeFieldRuns(wire,context,{c.packet},{nf});
+     Wire.validateMemoryFields(context,{c.packet+38},{nf});
+     if(wire.length<fieldEnd+{kept} || (wire.length-fieldEnd-{kept})%32!=0 || (wire.length-fieldEnd-{kept})/32>{count-1}) revert InvalidPacket();
+   }}
+'''
+        source=source.replace(before,before+expanded,1)
+        before='if iszero(eq(byte(5,calldataload(wire.offset)),3)) {'
+        assert source.count(before)<=1
+        source=source.replace(before,'if iszero(or(eq(byte(5,calldataload(wire.offset)),3),eq(byte(5,calldataload(wire.offset)),5))) {',1)
+        field_end='fieldEnd'
     before=f'if iszero(byte(5,calldataload(wire.offset))) {{ calldatacopy(add(at,{c.packet}),wire.offset,wire.length) }}'
     assert source.count(before)==1
     hashes=c.packet+38+4*nf
-    copies=[f'calldatacopy(add(at,{c.packet}),wire.offset,{38+4*nf})']
+    copies=[]
     w=0
     for slot,n in runs:
-        copies.append(f'calldatacopy(add(at,{hashes+32*slot}),add(wire.offset,{38+4*nf+32*w}),{32*n})');w+=n
-    copies.append(f'let words:=shr(5,sub(wire.length,{fixed}))')
+        copies.append(f'calldatacopy(add(at,{hashes+32*slot}),add(wire.offset,add({field_end},{32*w})),{32*n})');w+=n
+    copies.append(f'let words:=shr(5,sub(wire.length,add({field_end},{kept})))')
     copies.append(f'mstore(add(at,{hashes+32*first}),words)')
-    copies.append(f'calldatacopy(add(at,{hashes+32*(first+1)}),add(wire.offset,{fixed}),shl(5,words))')
-    after=before+'\n     if eq(byte(5,calldataload(wire.offset)),4) { '+' '.join(copies)+' }'
+    copies.append(f'calldatacopy(add(at,{hashes+32*(first+1)}),add(wire.offset,add({field_end},{kept})),shl(5,words))')
+    header=f'calldatacopy(add(at,{c.packet}),wire.offset,{38+4*nf})'
+    if zero_runs:
+        after=(before+f'\n     {{ let mode:=byte(5,calldataload(wire.offset))'
+               f'\n     if eq(mode,4) {{ {header} }}'
+               f'\n     if eq(mode,5) {{ mstore8(add(at,{c.packet+5}),4) }}'
+               '\n     if or(eq(mode,4),eq(mode,5)) { '+' '.join(copies)+' } }')
+    else:
+        after=before+'\n     if eq(byte(5,calldataload(wire.offset)),4) { '+' '.join([header]+copies)+' }'
     return source.replace(before,after,1)
 
 
@@ -2316,7 +2347,7 @@ def main():
     ap.add_argument('--merkle-unroll',type=int,choices=(1,4,8),default=1,help='full sibling steps per native path loop, with the exact scalar tail (default 1)')
     ap.add_argument('--base-power-window',type=int,choices=(0,4,6),default=0,help='batch exact fixed-generator exponentiation in the pinned math module (default disabled)')
     ap.add_argument('--shared-power-table',action='store_true',help='reuse the largest approved domain table with bounded exponent shifts for all smaller domains')
-    ap.add_argument('--dfs-merkle',action='store_true',help='also accept mode-4 packets: one depth-first Merkle multiproof per WHIR tree')
+    ap.add_argument('--dfs-merkle',action='store_true',help='also accept mode-4 packets: one depth-first Merkle multiproof per WHIR tree; with --zero-run-fields also mode 5, its fields as field runs')
     ap.add_argument('--zero-run-fields',action='store_true',help='accept lossless mode-3 field zero runs followed by the unchanged full-hash dictionary')
     ap.add_argument('--lazy-linear-spans',type=Path,help='trusted JSON operation intervals eligible for bounded linear deferral; inherited from a plan when omitted')
     ap.add_argument('--lazy-linear-products',action='store_true',help='keep one bounded unreduced linear layer in private registers and canonicalize strict uses/returns')

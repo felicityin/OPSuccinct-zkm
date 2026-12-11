@@ -32,16 +32,8 @@ def decode(encoded, fields, hashes):
     if hashes > 32768 or len(encoded) < 38 or encoded[:6] not in (b'ZKET\x02\x02',b'ZKET\x02\x03'):
         raise ValueError('invalid hash-dictionary packet')
     if encoded[5]==3:
-        raw=bytearray(encoded[:5]+b'\x00'+encoded[6:38]);at=38;done=0
-        while done<fields:
-            if at+2>len(encoded):raise ValueError('truncated field command')
-            command=int.from_bytes(encoded[at:at+2],'big');at+=2;n=command&0x7fff
-            if not n or n>fields-done:raise ValueError('invalid field run')
-            if command&0x8000:
-                if 4*n>len(encoded)-at:raise ValueError('truncated field literals')
-                raw.extend(encoded[at:at+4*n]);at+=4*n
-            else:raw.extend(bytes(4*n))
-            done+=n
+        expanded,at=expand_field_runs(encoded,fields)
+        raw=bytearray(expanded[:5]+b'\x00'+expanded[6:])
     else:
         if len(encoded)<prefix:raise ValueError('truncated field prefix')
         raw=bytearray(encoded[:5]+b'\x00'+encoded[6:prefix]);at=prefix
@@ -62,15 +54,27 @@ def decode(encoded, fields, hashes):
     return bytes(raw)
 
 
-def encode_zero_runs(raw,fields,hashes,minimum=8):
-    """Lossless mode 3: BE16 field runs, then the original hash commands.
+def expand_field_runs(encoded,fields):
+    """The header and the fields of a field-run packet (modes 3 and 5), and the
+    offset just past the last field command."""
+    raw=bytearray(encoded[:38]);at=38;done=0
+    while done<fields:
+        if at+2>len(encoded):raise ValueError('truncated field command')
+        command=int.from_bytes(encoded[at:at+2],'big');at+=2;n=command&0x7fff
+        if not n or n>fields-done:raise ValueError('invalid field run')
+        if command&0x8000:
+            if 4*n>len(encoded)-at:raise ValueError('truncated field literals')
+            raw.extend(encoded[at:at+4*n]);at+=4*n
+        else:raw.extend(bytes(4*n))
+        done+=n
+    return bytes(raw),at
 
-    A clear high bit expands count zero LE32 fields; a set high bit copies
-    count literal LE32 fields. The threshold affects encoding cost only.
-    """
-    packed=encode(raw,fields,hashes)
+
+def field_runs(raw,fields,minimum=8):
+    """BE16 field runs of the fields of a packet: a clear high bit expands count
+    zero LE32 fields; a set high bit copies count literal LE32 fields."""
     if type(minimum) is not int or minimum<1:raise ValueError('invalid zero-run threshold')
-    result=bytearray(raw[:5]+b'\x03'+raw[6:38]);literal=bytearray();at=0
+    result=bytearray();literal=bytearray();at=0
     def flush():
         if literal:
             result.extend((0x8000+len(literal)//4).to_bytes(2,'big'))
@@ -86,8 +90,17 @@ def encode_zero_runs(raw,fields,hashes,minimum=8):
         else:
             literal.extend(raw[38+4*at:42+4*at]);at+=1
             if len(literal)==4*32767:flush()
-    flush();result.extend(packed[38+4*fields:])
+    flush()
     return bytes(result)
+
+
+def encode_zero_runs(raw,fields,hashes,minimum=8):
+    """Lossless mode 3: BE16 field runs, then the original hash commands.
+
+    The threshold affects encoding cost only.
+    """
+    packed=encode(raw,fields,hashes)
+    return raw[:5]+b'\x03'+raw[6:38]+field_runs(raw,fields,minimum)+packed[38+4*fields:]
 
 
 if __name__ == '__main__':
