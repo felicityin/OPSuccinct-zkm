@@ -116,6 +116,25 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
         request_words += rc['ood'] * (1 + cfg['n'] - folded_words) + rc['queries']
     free_memory = request_at + 32 * request_words
     heights = set()
+    # Mode-4 packets carry one depth-first multiproof per tree in place of
+    # the per-query paths (dfs_transport.py); other modes keep the paths.
+    dfs = getattr(c, 'dfs_merkle', False)
+    if dfs:
+        leaf_hashes_at = free_memory
+        stack_at = leaf_hashes_at + 32 * max_queries
+        order_at = stack_at + 64 * 40
+        free_memory = order_at + 32 * max_queries
+        path_slots = sorted({ref & 0x0fffffff for leaves in p['openings'] for leaf in leaves for ref in leaf['path']})
+        first_path = path_slots[0]
+        assert path_slots == list(range(first_path, first_path + len(path_slots))), 'path slots are not one region'
+        stream_capacity = len(path_slots) - 1
+        # The prover's sorted order: per position the query number and the
+        # level where its path meets the next one's (0xff: same index as the next).
+        hint_counts = list(query_counts) + [cfg['finalQueries']]
+        assert len(rounds) - 1 == len(query_counts)
+        hint_words = (2 * sum(hint_counts) + 31) // 32
+        hint_base = hashes_at + 32 * (first_path + 1)
+        hint_at = [hint_base + 2 * sum(hint_counts[:r]) for r in range(len(hint_counts))]
 
     emit(f'mstore(0x40,memoryguard({free_memory}))')
     # ABI: verifyContext(bytes context,address closingModule)
@@ -130,6 +149,18 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
     emit(f'calldatacopy({t},{base + 32 * c.registers},288)')
     emit(f'if or(iszero(lt(mload({t + 32}),100)),gt(mload({t + 64}),8)) {{ fail({shape_error}) }}')
     emit('let claim:=0')
+    if dfs:
+        # The entry stores the stream's word count in the first path slot.
+        emit(f'let dfsMode:=eq(byte(5,calldataload({packet})),4)')
+        emit(f'let dfsPtr:={hint_base + 32 * hint_words}')
+        emit('let dfsEnd:=dfsPtr')
+        emit('if dfsMode {')
+        emit(f'if gt(calldataload({hashes_at + 32 * first_path}),{stream_capacity}) {{ fail({whir_error}) }}')
+        emit(f'dfsEnd:=add({hint_base},shl(5,calldataload({hashes_at + 32 * first_path})))')
+        hint_pad = 32 * hint_words - 2 * sum(hint_counts)
+        if hint_pad:
+            emit(f'if and(calldataload({hint_base + 32 * hint_words - 32}),{(1 << (8 * hint_pad)) - 1}) {{ fail({whir_error}) }}')
+        emit('}')
 
     def check(condition_bad, stage):
         emit(f'if {condition_bad} {{ mstore(0,shl(224,{whir_error})) mstore(4,{stage}) revert(0,36) }}')
@@ -164,7 +195,7 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
         assert contiguous == list(range(contiguous[0], contiguous[0] + len(contiguous)))
         data_views.append((fields_at + 4 * first, 4 * len(contiguous)))
 
-    def leaf_loop(leaf_list, rows, width, root_expr, height):
+    def leaf_loop(leaf_list, rows, width, root_expr, height, hint=None, order=True):
         """One loop over queries; leaf and path offsets must advance by fixed strides."""
         def place(leaf):
             flat = [v for row in leaf['values'] for v in row]
@@ -177,9 +208,20 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
         fs = places[1][0] - f0 if len(places) > 1 else 0
         hs = places[1][1] - h0 if len(places) > 1 else 0
         assert all(pl == (f0 + q * fs, h0 + q * hs) for q, pl in enumerate(places)), 'non-uniform leaf layout'
-        emit(f'''for {{ let q:=0 }} lt(q,{len(places)}) {{ q:=add(q,1) }} {{
-            merkle{height}(add({f0},mul(q,{fs})),{4 * rows * width},add({h0},mul(q,{hs})),mload(add({indices_at},mul(q,32))),{root_expr}) }}''')
+        paths = f'''for {{ let q:=0 }} lt(q,{len(places)}) {{ q:=add(q,1) }} {{
+            merkle{height}(add({f0},mul(q,{fs})),{4 * rows * width},add({h0},mul(q,{hs})),mload(add({indices_at},mul(q,32))),{root_expr}) }}'''
         heights.add(height)
+        if not dfs:
+            emit(paths)
+            return
+        n = len(places)
+        assert n < 256 and height < 32
+        emit(f'switch dfsMode case 0 {{ {paths} }} default {{')
+        if order:
+            emit(f'dfsOrder({hint},{n},{height})')
+        emit(f'dfsLeaves({f0},{fs},{4 * rows * width},{n})')
+        emit(f'{{ let top:=0 dfsPtr, top := dfsWalk({n},dfsPtr) if iszero(eq(top,{root_expr})) {{ fail({whir_error}) }} }}')
+        emit('}')
 
     def call_domain_powers(log, count, src, dst):
         emit(f'''{{ let buffer:=mload(0x40)
@@ -271,10 +313,10 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
             per_query = len(roots)
             assert len(leaves) == rc['queries'] * per_query
             for ri in range(per_query):
-                leaf_loop(leaves[ri::per_query], stripes[ri], 2, value(roots[ri]), domain_log)
+                leaf_loop(leaves[ri::per_query], stripes[ri], 2, value(roots[ri]), domain_log, hint_at[0] if dfs else None, ri == 0)
         else:
             assert len(leaves) == rc['queries']
-            leaf_loop(leaves, 1, 5 << rc['fold'], value(p['roots'][r - 1]), domain_log)
+            leaf_loop(leaves, 1, 5 << rc['fold'], value(p['roots'][r - 1]), domain_log, hint_at[r] if dfs else None)
         fold_point_at = randomness_at + 32 * start
         call_fold(r, rc['queries'], fold_point_at, rc['fold'], r == 0)
         emit('{ let batch:=sampleE() let coeff:=batch')
@@ -300,7 +342,7 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
     leaves = open_rounds[final_round]
     assert len(leaves) == cfg['finalQueries']
     emit(f'for {{ let q:=0 }} lt(q,{cfg["finalQueries"]}) {{ q:=add(q,1) }} {{ mstore(add({indices_at},mul(q,32)),and(word(),{(1 << domain_log) - 1})) }}')
-    leaf_loop(leaves, 1, 5 << last_fold, value(p['roots'][final_round - 1]), domain_log)
+    leaf_loop(leaves, 1, 5 << last_fold, value(p['roots'][final_round - 1]), domain_log, hint_at[final_round] if dfs else None)
     call_domain_powers(domain_log, cfg['finalQueries'], indices_at, final_bases)
     call_fold(final_round, cfg['finalQueries'], randomness_at + 32 * (folded - last_fold), last_fold, False)
     # finalFolded[q] == Horner(finalPoly, finalBases[q]).
@@ -362,6 +404,8 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
         base_index += rc['queries']
     assert cursor == words
     random_count = folded
+    if dfs:
+        emit(f'if iszero(eq(dfsPtr,dfsEnd)) {{ fail({whir_error}) }}')
     emit('{ let buffer:=mload(0x40)')
     emit(f'mstore(buffer,shl(224,{selector("evaluate(uint256[],uint256[],uint256[])")}))')
     head = 4
@@ -395,6 +439,87 @@ def aot_whir_source(c, helpers_source, transcript_base, cfg, roots, stripes, poi
         if iszero(eq(h,root)) {{ mstore(0,shl(224,{whir_error})) mstore(4,2) revert(0,36) }}
     }}'''
     merkle = ''.join(walker(height) for height in sorted(heights))
+    def dfs_steps(count):
+        lines = []
+        for k in range(count):
+            side = f'and(shl({5 - k},node),32)' if k < 5 else ('and(node,32)' if k == 5 else f'and(shr({k - 5},node),32)')
+            load = 'calldataload(ptr)' if k == 0 else f'calldataload(add(ptr,{32 * k}))'
+            lines.append(f'            {{ let side:={side} mstore(side,current) mstore(xor(side,32),{load}) current:=keccak256(0,64) }}')
+        return '\n'.join(lines)
+    chain_blocks = ''.join(f'''
+        if and(len,{k}) {{
+{dfs_steps(k)}
+            ptr:=add(ptr,{32 * k}) node:=shr({k},node)
+        }}''' for k in (16, 8, 4, 2, 1))
+    if dfs:
+        merkle += f'''
+    function dfsChain(current_,node_,ptr_,len) -> current,node,ptr {{
+        current:=current_ node:=node_ ptr:=ptr_{chain_blocks}
+    }}
+    function dfsLeaves(leafAt,stride,leafBytes,n) {{
+        let tmp:=mload(0x40)
+        for {{ let q:=0 }} lt(q,n) {{ q:=add(q,1) }} {{
+            calldatacopy(tmp,add(leafAt,mul(q,stride)),leafBytes)
+            mstore(add({leaf_hashes_at},shl(5,q)),keccak256(tmp,leafBytes))
+        }}
+    }}
+    function dfsOrder(hint,n,height) {{
+        let seen:=0
+        for {{ let i:=0 }} lt(i,n) {{ i:=add(i,1) }} {{
+            let hb:=calldataload(add(hint,shl(1,i)))
+            let q:=byte(0,hb)
+            let top:=byte(1,hb)
+            if and(shr(q,seen),1) {{ fail({whir_error}) }}
+            seen:=or(seen,shl(q,1))
+            let node:=mload(add({indices_at},shl(5,q)))
+            switch eq(add(i,1),n)
+            case 1 {{ if iszero(eq(top,height)) {{ fail({whir_error}) }} }}
+            default {{
+                let next:=mload(add({indices_at},shl(5,byte(2,hb))))
+                switch eq(top,0xff)
+                case 1 {{ if iszero(and(eq(next,node),gt(byte(2,hb),q))) {{ fail({whir_error}) }} }}
+                default {{ if iszero(and(eq(shr(top,xor(node,next)),1),gt(next,node))) {{ fail({whir_error}) }} }}
+            }}
+            mstore(add({order_at},shl(5,i)),or(or(shl(16,node),shl(8,q)),top))
+        }}
+        if iszero(eq(seen,sub(shl(n,1),1))) {{ fail({whir_error}) }}
+    }}
+    function dfsWalk(n,ptr_) -> ptr,current {{
+        ptr:=ptr_
+        if gt(n,255) {{ ptr, current := dfsWalk(0,ptr) }}
+        let sp:={stack_at}
+        let pending:=256
+        for {{ let i:=0 }} lt(i,n) {{ i:=add(i,1) }} {{
+            let e:=mload(add({order_at},shl(5,i)))
+            let top:=and(e,0xff)
+            current:=mload(add({leaf_hashes_at},shl(5,and(shr(8,e),0xff))))
+            if eq(top,0xff) {{
+                if iszero(eq(current,mload(add({leaf_hashes_at},shl(5,and(shr(8,mload(add({order_at},shl(5,add(i,1))))),0xff)))))) {{ fail({whir_error}) }}
+                continue
+            }}
+            let node:=shr(16,e)
+            let h:=0
+            for {{}} lt(h,top) {{}} {{
+                let chainEnd:=top
+                if lt(pending,chainEnd) {{ chainEnd:=pending }}
+                if gt(chainEnd,h) {{
+                    current, node, ptr := dfsChain(current,node,ptr,sub(chainEnd,h))
+                    h:=chainEnd
+                }}
+                if lt(h,top) {{
+                    sp:=sub(sp,64)
+                    mstore(0,mload(sp)) mstore(32,current)
+                    current:=keccak256(0,64)
+                    node:=shr(1,node) h:=add(h,1)
+                    pending:=256
+                    if gt(sp,{stack_at}) {{ pending:=mload(sub(sp,32)) }}
+                }}
+            }}
+            mstore(sp,current) mstore(add(sp,32),top)
+            sp:=add(sp,64)
+            pending:=top
+        }}
+    }}'''
     body = '\n'.join(out)
     return f'''object "CompiledWhirVerifier" {{
   code {{ datacopy(0,dataoffset("Runtime"),datasize("Runtime")) return(0,datasize("Runtime")) }}

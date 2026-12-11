@@ -238,6 +238,53 @@ if manifest.get('zero_run_fields'):
     }
 '''.replace('INVALID_COUNT',str(count))
     end=native_test.rfind('}');native_test=native_test[:end]+added+native_test[end:]
+if manifest.get('dfs_merkle'):
+    import dfs_transport
+    output=bytes.fromhex(json.loads((a.fixtures/'compiled/statement.json').read_text())['output_digest'][2:])
+    dfs_packet,dfs_shape=dfs_transport.encode(generator,approved_program,compiler,raw,output)
+    (a.build/'dfs.bin').write_bytes(dfs_packet)
+    _,_,kept_runs=generator.dfs_path_layout(compiler)
+    stream=38+4*meta['field_count']+32*sum(n for _,n in kept_runs)
+    hint_end=stream+dfs_shape['hint_bytes'];siblings_at=stream+(dfs_shape['hint_bytes']+31)//32*32
+    def changed(at,value):
+        b=bytearray(dfs_packet);b[at]=value;return bytes(b)
+    swapped=bytearray(dfs_packet);swapped[stream:stream+4]=dfs_packet[stream+2:stream+4]+dfs_packet[stream:stream+2]
+    top=dfs_packet[stream+1];assert top<0xff
+    invalid=[changed(5,0),changed(stream,dfs_packet[stream+2]),changed(stream+1,top+1),changed(stream+1,0xff),
+             changed(hint_end-1,dfs_packet[hint_end-1]-1),bytes(swapped),dfs_packet+bytes(32),dfs_packet[:-32]]
+    if top:invalid.append(changed(stream+1,top-1))
+    if hint_end<siblings_at:invalid.append(changed(hint_end,1))
+    at=siblings_at
+    for tree in dfs_shape['trees']:
+        invalid.append(changed(at,dfs_packet[at]^1))
+        at+=32*tree['siblings']
+        invalid.append(changed(at-1,dfs_packet[at-1]^1))
+    assert at==len(dfs_packet) and all(bad!=dfs_packet for bad in invalid)
+    for i,bad in enumerate(invalid):(a.build/f'dfs-invalid-{i}.bin').write_bytes(bad)
+    for i,(field,value) in enumerate((field,value) for field in leaf_fields for value in (0x7f000001,0xffffffff)):
+        bad=bytearray(dfs_packet);bad[38+4*field:42+4*field]=value.to_bytes(4,'little')
+        (a.build/f'dfs-noncanonical-{i}.bin').write_bytes(bytes(bad))
+    added='''
+    function testDepthFirstCompleteProof() public {
+        bytes memory dfs=vm.readFileBinary(string.concat(vm.envString("NATIVE_BUILD"),"/dfs.bin"));
+        require(dfs.length<packet.length,"mode-4 packet is not shorter");
+        require(nativeVerifier.verify(dfs,digest),"mode-4 full proof");
+        rejectNative(dfs,bytes32(uint256(digest)^1));
+    }
+    function testDepthFirstOrderAndSiblingMutationsRejected() public {
+        string memory build=vm.envString("NATIVE_BUILD");
+        for(uint256 i;i<INVALID_COUNT;++i)rejectNative(vm.readFileBinary(string.concat(build,"/dfs-invalid-",vm.toString(i),".bin")),digest);
+    }
+    function testDepthFirstFieldsCheckedBeforeKernelCalls() public {
+        string memory build=vm.envString("NATIVE_BUILD");
+        for(uint256 i;i<NONCANONICAL_COUNT;++i){
+            bytes memory bad=vm.readFileBinary(string.concat(build,"/dfs-noncanonical-",vm.toString(i),".bin"));
+            (bool ok,bytes memory error)=address(nativeVerifier).staticcall(abi.encodeCall(nativeVerifier.verify,(bad,digest)));
+            require(!ok && error.length==4 && bytes4(error)==bytes4(keccak256("InvalidFieldBuffer()")),"mode-4 canonicality was not checked before kernels");
+        }
+    }
+'''.replace('INVALID_COUNT',str(len(invalid))).replace('NONCANONICAL_COUNT',str(2*len(leaf_fields)))
+    end=native_test.rfind('}');native_test=native_test[:end]+added+native_test[end:]
 (tests/'NativeTerminal.t.sol').write_text(native_test+extra_contracts)
 if manifest.get('packed_canonical'):
     (tests/'NativeCanonical.t.sol').write_text('''// SPDX-License-Identifier: MIT

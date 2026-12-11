@@ -25,6 +25,7 @@ def main():
     ap.add_argument('--out',type=Path,required=True)
     ap.add_argument('--skip-checkpoints',action='store_true')
     ap.add_argument('--profile-whir',action='store_true',help='also measure the auxiliary PCS using the checked intermediate context')
+    ap.add_argument('--dfs-merkle',action='store_true',help='measure mode-4 packets: one depth-first Merkle multiproof per WHIR tree')
     ap.add_argument('--hash-dictionary',action='store_true',help='measure lossless full-hash dictionary transport; checkpoints still use the original raw packet')
     ap.add_argument('--zero-runs',action='store_true',help='measure lossless mode-3 field zero runs plus the full-hash dictionary')
     ap.add_argument('--zero-run-minimum',type=int,default=8,help='encoder-only minimum zero fields per run (default 8)')
@@ -34,6 +35,7 @@ def main():
     a=ap.parse_args()
     if a.profile_whir and a.skip_checkpoints:ap.error('--profile-whir requires checked intermediate state')
     if a.zero_run_minimum<1:ap.error('zero-run-minimum must be positive')
+    if a.dfs_merkle and (a.zero_runs or a.hash_dictionary):ap.error('--dfs-merkle is its own transport')
     cap=16_777_216
     verification_gas=a.verification_gas_limit if a.verification_gas_limit is not None else cap if a.capped_osaka else 5_000_000_000
     if not 0<verification_gas<1<<64:ap.error('verification-gas-limit must be positive and fit uint64')
@@ -79,6 +81,7 @@ def main():
         return bytes.fromhex(rpc('eth_call',[{'to':address,'data':'0x'+data.hex(),'gas':hex(budget)},'latest'])[2:])
     manifest=json.loads((a.build/'native.json').read_text())
     if a.zero_runs and not manifest.get('zero_run_fields'):ap.error('selected build does not accept mode-3 field runs')
+    if a.dfs_merkle and not manifest.get('dfs_merkle'):ap.error('selected build does not accept mode-4 packets')
     assert manifest['context_abi'] in ('sparse-register-updates-v1','dense-register-results-v2'),'unknown native context ABI'
     old_program=(a.fixtures/'compiled/program.bin').read_bytes()
     assert manifest['source_program_hash']=='0x'+kh(old_program).hex()
@@ -218,6 +221,10 @@ def main():
         meta=json.loads((a.fixtures/'compiled/program.json').read_text())['metadata']
         submitted=encode_zero_runs(packet,meta['field_count'],meta['hash_count'],a.zero_run_minimum) if a.zero_runs else encode(packet,meta['field_count'],meta['hash_count'])
         assert decode(submitted,meta['field_count'],meta['hash_count'])==packet
+    if a.dfs_merkle:
+        import dfs_transport
+        module,approved,approved_compiler=dfs_transport.load(a.fixtures)
+        submitted,_=dfs_transport.encode(module,approved,approved_compiler,packet,output)
     dynamic=word(len(submitted))+submitted+bytes((-len(submitted))%32)
     calldata=kh(b'verify(bytes,bytes32)')[:4]+word(64)+output+dynamic
     receipt=send(calldata,root,verification_gas,require_success=False)
@@ -255,7 +262,7 @@ def main():
         'closing_module_address':closing,'closing_module_runtime_bytes':closing_runtime_bytes,'closing_module_deployment_gas':closing_gas,
         'total_deployment_gas':deploy_gas+root_deploy_gas+tail_gas+closing_gas,
         'proof_packet_bytes':len(submitted),'expanded_proof_packet_bytes':len(packet),
-        'transport':'field-zero-runs-hash-dictionary-v1' if a.zero_runs else 'full-hash-dictionary-v1' if a.hash_dictionary else 'raw',
+        'transport':'depth-first-merkle-v1' if a.dfs_merkle else 'field-zero-runs-hash-dictionary-v1' if a.zero_runs else 'full-hash-dictionary-v1' if a.hash_dictionary else 'raw',
         'zero_run_minimum':a.zero_run_minimum if a.zero_runs else None,
         'abi_calldata_bytes':len(calldata),'submitted_program_bytes':0,
         'ordinary_calldata_gas':4*tokens,'eip7623_floor':21000+10*tokens,

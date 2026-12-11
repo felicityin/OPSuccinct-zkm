@@ -47,6 +47,21 @@ bytes and the verification transaction is cheaper; deployment is unchanged:
 | of which calldata (219 KB packet) | 3,433,032 |
 | Deployment, all modules | 147,627,122 |
 
+Depth-first packets (mode 4, `measure.py --dfs-merkle`) replace the per-query
+Merkle paths with one multiproof per WHIR tree, so a sibling shared by several
+queries is sent once. Measured with a build that accepts every mode, on a proof
+from Ziren 2.2.0 whose raw packet also has 256,030 bytes:
+
+| Packet | Bytes | Verification transaction | of which calldata |
+| --- | --- | --- | --- |
+| Raw | 256,030 | 16,006,550 | 3,938,020 |
+| Zero runs and hash dictionary | 221,926 | 15,826,818 | 3,474,892 |
+| Depth-first | 213,374 | 15,461,091 | 3,257,396 |
+
+Deployment of all modules is 148,333,183 gas. Accepting mode 4 adds 706,073 of
+it (a 20,373-byte WHIR tail instead of 17,364) and 2,113 gas to the
+verification of a raw packet.
+
 The measurements above call the terminal's `verify` directly. On chain, Metis
 settlement (`L1Settlement.acceptRange`) reaches it through `ZKMVerifierGateway` and
 `ZirenShrinkZKMVerifier` (`src/`). The adapter implements `IZKMVerifierWithHash` from
@@ -112,8 +127,23 @@ contiguous range.
 
 The separate `wire::Profile` codec pins shape and canonical field/hash traversal.
 Its Raw/Shared/Dag modes preserve the full proof. The generated entry also supports
-lossless hash dictionaries and zero-field runs before full verification. Those
-transport mode namespaces are different. Full 256-bit hashes and proof equations
+lossless hash dictionaries, zero-field runs and depth-first Merkle multiproofs
+before full verification. Those transport mode namespaces are different.
+
+A depth-first packet keeps the raw header, every field and the hash slots
+outside the Merkle paths. Then come, per round, the sorted order of its queries
+(two bytes each: the query number and the level where its path meets the next
+one's) and the siblings in the order the walk reads them. The entry copies this
+stream into the path region of the unchanged context, with its word count in
+the first path slot, and keeps mode byte 4, which selects the depth-first walk
+in the tail. The tail checks the order against the indices it samples: strictly
+increasing indices, each level the highest bit in which neighbouring indices
+differ, the last reaching the root, every query exactly once, a repeated index
+only with an equal leaf, and zero padding. It then hashes each tree up from its
+leaves and requires every stream word to be read exactly once.
+`native/dfs_transport.py` writes the packet: it runs the approved program in the
+reference model, replays the tail's transcript to get the query indices and
+recomputes every root before writing. Full 256-bit hashes and proof equations
 are retained. The protocol domain `ziren-keccak-wire-profile-v1` is unchanged by
 the directory rename; approved profiles still depend on the key descriptor.
 
@@ -156,8 +186,8 @@ opening already on the wire, or zero for a padding column. The decoder
 restores them and the encoder rejects a proof where they differ, so the
 on-chain verifier checks exactly the native proof that decoding produces.
 
-Transport is not canonical on chain. The native entry accepts raw and
-dictionary-encoded packets under one profile and never reads some schema
+Transport is not canonical on chain. The native entry accepts raw,
+dictionary-encoded and depth-first packets under one profile and never reads some schema
 slots, while the Rust decoder accepts exactly one packet per proof.
 Verification is over decoded values; key replay protection on the statement,
 never on a packet hash.

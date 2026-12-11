@@ -13,7 +13,7 @@ calldata-tail fast-whir-transcript offload-queries wide-query-folds branchless-p
 loop-partial-rounds tracked-partial-sum stack-registers isolate-public-hash
 assembly-initial transpose-initial-fold assembly-closing validated-leaf-fields canonical-query-inputs
 fixed-whir-profile calldata-closing native-closing-driver direct-updates contiguous-results offload-proof-cache
-packed-canonical derived-query-inputs shared-power-table zero-run-fields'''.split()
+packed-canonical derived-query-inputs shared-power-table zero-run-fields dfs-merkle'''.split()
 
 
 def main():

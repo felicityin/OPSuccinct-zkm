@@ -845,6 +845,51 @@ def offload_cache_entry(source,c,cache_module):
     return source.replace(before,before+create,1)
 
 
+def dfs_path_layout(c):
+    """Path region and the other hash slots of the approved WHIR tail."""
+    from wire import parse
+    p=parse(c.tail)[4]
+    paths=sorted({ref&0x0fffffff for leaves in p['openings'] for leaf in leaves for ref in leaf['path']})
+    first=paths[0]
+    assert paths==list(range(first,first+len(paths))),'path slots are not one region'
+    other=[i for i in range(c.meta['hash_count']) if not first<=i<first+len(paths)]
+    runs=[]
+    for i in other:
+        if runs and runs[-1][0]+runs[-1][1]==i:runs[-1][1]+=1
+        else:runs.append([i,1])
+    return first,len(paths),runs
+
+
+def dfs_entry(source,c):
+    """Also accept mode 4: header, fields, the non-path hashes, then the depth-first stream.
+
+    The stream (sorted query order, then siblings) goes into the unchanged
+    context's path region after one word count; every other context offset
+    stays the same. The context keeps mode byte 4, which selects the
+    depth-first walk in the tail.
+    """
+    nf=c.meta['field_count'];first,count,runs=dfs_path_layout(c)
+    fixed=38+4*nf+32*sum(n for _,n in runs)
+    modes=[line for line in source.splitlines() if line.strip().startswith('if(wire[5]!=0x00 && wire[5]!=0x02')]
+    assert len(modes)==1 and modes[0].endswith(') revert InvalidPacket();')
+    source=source.replace(modes[0],modes[0].removesuffix(') revert InvalidPacket();')+' && wire[5]!=0x04) revert InvalidPacket();',1)
+    before=f'if(wire[5]==0x00 && wire.length!={c.wire_bytes}) revert InvalidPacket();'
+    assert source.count(before)==1
+    source=source.replace(before,before+f'\n   if(wire[5]==0x04 && (wire.length<{fixed} || (wire.length-{fixed})%32!=0 || (wire.length-{fixed})/32>{count-1})) revert InvalidPacket();',1)
+    before=f'if iszero(byte(5,calldataload(wire.offset))) {{ calldatacopy(add(at,{c.packet}),wire.offset,wire.length) }}'
+    assert source.count(before)==1
+    hashes=c.packet+38+4*nf
+    copies=[f'calldatacopy(add(at,{c.packet}),wire.offset,{38+4*nf})']
+    w=0
+    for slot,n in runs:
+        copies.append(f'calldatacopy(add(at,{hashes+32*slot}),add(wire.offset,{38+4*nf+32*w}),{32*n})');w+=n
+    copies.append(f'let words:=shr(5,sub(wire.length,{fixed}))')
+    copies.append(f'mstore(add(at,{hashes+32*first}),words)')
+    copies.append(f'calldatacopy(add(at,{hashes+32*(first+1)}),add(wire.offset,{fixed}),shl(5,words))')
+    after=before+'\n     if eq(byte(5,calldataload(wire.offset)),4) { '+' '.join(copies)+' }'
+    return source.replace(before,after,1)
+
+
 def direct_register_updates(source):
     """Apply bounded return frames using only the EVM's owned 64-byte scratch.
 
@@ -2271,6 +2316,7 @@ def main():
     ap.add_argument('--merkle-unroll',type=int,choices=(1,4,8),default=1,help='full sibling steps per native path loop, with the exact scalar tail (default 1)')
     ap.add_argument('--base-power-window',type=int,choices=(0,4,6),default=0,help='batch exact fixed-generator exponentiation in the pinned math module (default disabled)')
     ap.add_argument('--shared-power-table',action='store_true',help='reuse the largest approved domain table with bounded exponent shifts for all smaller domains')
+    ap.add_argument('--dfs-merkle',action='store_true',help='also accept mode-4 packets: one depth-first Merkle multiproof per WHIR tree')
     ap.add_argument('--zero-run-fields',action='store_true',help='accept lossless mode-3 field zero runs followed by the unchanged full-hash dictionary')
     ap.add_argument('--lazy-linear-spans',type=Path,help='trusted JSON operation intervals eligible for bounded linear deferral; inherited from a plan when omitted')
     ap.add_argument('--lazy-linear-products',action='store_true',help='keep one bounded unreduced linear layer in private registers and canonicalize strict uses/returns')
@@ -2372,6 +2418,8 @@ def main():
         assert all(left[1]<=right[0] for left,right in zip(lazy_spans,lazy_spans[1:])),'linear-deferral intervals overlap or are unordered'
     c.lazy_linear_spans=lazy_spans
     c.zero_run_fields=a.zero_run_fields
+    c.dfs_merkle=a.dfs_merkle
+    if a.dfs_merkle:assert a.aot_whir_tail,'depth-first multiproofs are verified in the AOT tail'
     identity_spans=None
     if a.identity_branch_spans:identity_spans=json.loads(a.identity_branch_spans.read_text())
     elif a.plan or a.reuse_kernels:
@@ -2558,6 +2606,8 @@ def main():
         assert len(bytes.fromhex(cache_module['runtime']))<=MAX_CODE
         (a.out/'proof-cache-artifact.json').write_text(json.dumps(cache_module)+'\n')
         entry=offload_cache_entry(entry,c,cache_module)
+    if a.dfs_merkle:
+        entry=dfs_entry(entry,c)
     (src/'CompiledWhirVerifier.sol').write_text(tail)
     # The generated Yul tail below replaces this Solidity tail when selected;
     # it is then compiled only as a check of the generated sources.
@@ -2638,6 +2688,7 @@ def main():
             'base_power_window':a.base_power_window,
             'shared_power_table':a.shared_power_table,
             'zero_run_fields':a.zero_run_fields,
+            'dfs_merkle':a.dfs_merkle,
             'calldata_closing':a.calldata_closing,
             'native_closing_driver':a.native_closing_driver,
             'direct_updates':a.direct_updates,
@@ -2661,6 +2712,7 @@ def main():
     if not a.base_power_window:report.pop('base_power_window')
     if not a.shared_power_table:report.pop('shared_power_table')
     if not a.zero_run_fields:report.pop('zero_run_fields')
+    if not a.dfs_merkle:report.pop('dfs_merkle')
     if not a.calldata_closing:report.pop('calldata_closing')
     if not a.native_closing_driver:report.pop('native_closing_driver')
     if not a.direct_updates:report.pop('direct_updates')

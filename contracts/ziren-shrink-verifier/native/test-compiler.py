@@ -454,6 +454,58 @@ class NativeCompilerTests(unittest.TestCase):
         for bad in [self.compiler.tail[:-1],self.compiler.tail+b'\0']:
             with self.assertRaises(AssertionError):parse(bad)
 
+    def test_depth_first_multiproof_matches_full_trees(self):
+        import random
+        from dfs_transport import hints, walk
+        from reference import kh
+        rng=random.Random(4087)
+        for height in (1,2,5,9):
+            levels=[[kh(rng.randbytes(16)) for _ in range(1<<height)]]
+            while len(levels[-1])>1:
+                below=levels[-1];levels.append([kh(below[i]+below[i+1]) for i in range(0,len(below),2)])
+            for queries in (1,2,7,40):
+                indices=[rng.randrange(1<<height) for _ in range(queries)]
+                leaves=[levels[0][i] for i in indices]
+                paths=[[levels[h][(i>>h)^1] for h in range(height)] for i in indices]
+                hint=hints(indices,height)
+                root,read=walk(hint,indices,leaves,paths,height)
+                self.assertEqual(root,levels[-1][0])
+                on_path={(h,i>>h) for i in indices for h in range(height+1)}
+                needed={(h,(i>>h)^1) for i in indices for h in range(height)}-on_path
+                self.assertEqual(len(read),len(needed))
+                if queries>1:
+                    swapped=list(hint);swapped[0],swapped[1]=swapped[1],swapped[0]
+                    with self.assertRaises(AssertionError):walk(swapped,indices,leaves,paths,height)
+
+    def test_replayed_query_indices_open_the_raw_paths(self):
+        import dfs_transport
+        from reference import kh
+        c=self.compiler;nf=c.meta['field_count'];hashes_at=38+4*nf
+        raw=(FIXTURE/'raw.bin').read_bytes()
+        output=bytes.fromhex(json.loads((FIXTURE/'compiled/statement.json').read_text())['output_digest'][2:])
+        cfg,roots,_,_,proof=parse(c.tail)
+        indices=dfs_transport.query_indices(c,self.manifest,raw,output)
+        self.assertEqual([len(r) for r in indices],[r['queries'] for r in cfg['rounds'][:-1]]+[cfg['finalQueries']])
+        def slot(ref):
+            at=hashes_at+32*(ref&0x0fffffff)
+            return raw[at:at+32]
+        for r,leaves in enumerate(proof['openings']):
+            trees=[(leaves[k::len(roots)],roots[k]) for k in range(len(roots))] if r==0 else [(leaves,proof['roots'][r-1])]
+            for group,root in trees:
+                for q,leaf in enumerate(group):
+                    refs=[v for row in leaf['values'] for v in row];first=refs[0]&0x0fffffff
+                    h=kh(raw[38+4*first:38+4*first+4*len(refs)]);node=indices[r][q]
+                    for ref in leaf['path']:
+                        h=kh(slot(ref)+h) if node&1 else kh(h+slot(ref));node>>=1
+                    self.assertEqual(h,slot(root))
+        packet,shape=dfs_transport.encode(m,self.manifest,c,raw,output)
+        self.assertEqual(packet[:5]+b'\x00'+packet[6:hashes_at],raw[:hashes_at])
+        self.assertEqual(packet[5],4)
+        self.assertLess(shape['siblings'],shape['raw_path_slots'])
+        at=hashes_at+32*(proof['openings'][1][0]['path'][0]&0x0fffffff)
+        bad=bytearray(raw);bad[at]^=1
+        with self.assertRaisesRegex(ValueError,'root differs'):dfs_transport.encode(m,self.manifest,c,bytes(bad),output)
+
     def test_hash_transport_reconstructs_every_original_byte(self):
         c=self.compiler
         raw=(FIXTURE/'raw.bin').read_bytes()
