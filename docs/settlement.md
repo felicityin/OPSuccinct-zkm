@@ -4,12 +4,22 @@ Metis settles on Ethereum through its `L1Settlement` contract: Batches of Metis 
 
 | Part | Where |
 | --- | --- |
-| `L1Settlement`, `HistoryRegistry`, the Metis node, the Batch format, the bridge | The Metis repository |
+| `L1Settlement`, `HistoryRegistry`, the Metis node, the Batch format, the bridge | The [Metis repository](https://github.com/metisl2/metis) |
 | The four programs a settlement proof is made of | [`guest/`](../guest/), with their checks in [`crates/`](../crates/) |
 | The service that indexes L1, makes the proofs and submits them | [`prover/`](../prover/) |
 | An on-chain verifier of Ziren compact shrink proofs | [`contracts/ziren-shrink-verifier/`](../contracts/ziren-shrink-verifier/) |
 
-Deposits and withdrawals are not described here: the bridge is Metis's, and its documentation covers it. A settlement proof touches the bridge in one place, the Outbox checkpoint of the anchors it commits ([Public values](#public-values)).
+Deposits and withdrawals are not described here: the bridge is Metis's, and its documentation covers it ([assets](https://github.com/metisl2/metis/blob/main/docs/design/contracts/assets.md), [messages](https://github.com/metisl2/metis/blob/main/docs/design/contracts/messages.md)). A settlement proof touches the bridge in one place, the Outbox checkpoint of the anchors it commits ([Public values](#public-values)).
+
+Metis pages this one refers to:
+
+| Topic | Metis |
+| --- | --- |
+| Settlement contract, verifiers, proof configurations | [`L1Settlement.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/L1Settlement.sol), [`SettlementRange.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/SettlementRange.sol), [design](https://github.com/metisl2/metis/blob/main/docs/design/contracts/settlement.md) |
+| Manifest, blob binding, publication | [`BatchManifest.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/BatchManifest.sol), [design](https://github.com/metisl2/metis/blob/main/docs/design/da-settlement/publication.md) |
+| What the proof must show, Ethereum history | [design](https://github.com/metisl2/metis/blob/main/docs/design/da-settlement/proof.md), [`HistoryRegistry.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/HistoryRegistry.sol) |
+| Acceptance, finality and recovery | [design](https://github.com/metisl2/metis/blob/main/docs/design/da-settlement/finality.md) |
+| Deploying the contracts, running publication and settlement | [L1 deployment](https://github.com/metisl2/metis/blob/main/docs/guides/l1-deployment.md), [DA and settlement guide](https://github.com/metisl2/metis/blob/main/docs/guides/da-settlement.md) |
 
 ## Overview
 
@@ -44,7 +54,7 @@ sequenceDiagram
 
 ## Publication
 
-A Batch is described by its Manifest, and its BatchID is the hash of the Manifest:
+A Batch is described by its Manifest ([`BatchManifest.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/BatchManifest.sol)), and its BatchID is the hash of the Manifest:
 
 | Manifest field | Meaning |
 | --- | --- |
@@ -74,7 +84,7 @@ struct SettlementClaim {
 function acceptRange(bytes32 configName, SettlementClaim calldata claim, bytes calldata proof) external;
 ```
 
-`acceptRange` is called by an authorized prover. It:
+`acceptRange` ([`L1Settlement.sol`](https://github.com/metisl2/metis/blob/main/contracts/contracts/l1/L1Settlement.sol)) is called by an authorized prover. It:
 
 1. Requires every listed BatchID to be registered (`publishedBitmap[id] != 0`).
 2. Folds the IDs into one commitment: the ID itself for one Batch, and for several `chainDigest(BATCHES_TAG, previous, next)` from left to right.
