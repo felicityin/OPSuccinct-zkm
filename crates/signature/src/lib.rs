@@ -24,9 +24,9 @@
 //! - the record is of the journal's network and source profile, at the next
 //!   height, and the child of the previous BlockID, from `parentBlockID` on;
 //! - the record's Open, Selection and body are the ones its header commits to;
-//! - the winning Bid is signed by the supplied sequencer key, and the
-//!   recovery notice, if the record has one, and the result by the supplied
-//!   validator key, under the algorithms the source profile allows. A key is
+//! - the winning Bid is signed by the supplied sequencer key and the result
+//!   by the supplied validator key, under the algorithms the source profile
+//!   allows. A key is
 //!   bound to its obligation by its KeyID, which the obligation names;
 //! - every key-reveal sidecar opens the reveal the candidate commits to, with
 //!   the outcome the record claims.
@@ -78,11 +78,9 @@ pub struct HeightInput {
     pub record: Vec<u8>,
     /// SSZ `SigningKey` of the sequencer that signed the winning Bid.
     pub bid_key: Vec<u8>,
-    /// SSZ `SigningKey` of the validator that signed the result, and the
-    /// recovery notice if there is one.
+    /// SSZ `SigningKey` of the validator that signed the result.
     pub validator_key: Vec<u8>,
-    /// The native signatures: the winning Bid's, the recovery notice's if the
-    /// record has one, the result's.
+    /// The native signatures: the winning Bid's, then the result's.
     pub signatures: Vec<Vec<u8>>,
     /// SSZ `KeyRevealSidecar`s, one per key-reveal obligation of the record,
     /// in candidate order.

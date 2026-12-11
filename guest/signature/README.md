@@ -18,10 +18,9 @@ Per height, in order:
 - the record is of the journal's network and source protocol profile, at the
   next height, the child of the previous BlockID starting at `parentBlockID`;
 - its Open, Selection and body are the ones its header commits to;
-- the winning Bid is signed by the given sequencer key, and the recovery
-  notice, if there is one, and the result by the given validator key. A key
-  must have the KeyID its obligation names, and the algorithms are those the
-  source profile allows;
+- the winning Bid is signed by the given sequencer key and the result by the
+  given validator key. A key must have the KeyID its obligation names, and
+  the algorithms are those the source profile allows;
 - every key-reveal sidecar opens the reveal the candidate commits to, with
   the outcome the record claims.
 
@@ -50,7 +49,7 @@ as `signatureVkeyCommitment`.
 
 `write(&SignatureInput)`: the journal to prove, and per height the unsigned
 record (SSZ `ReplayInputs`), the sequencer's and the validator's SSZ
-`SigningKey`, the signatures (Bid, recovery notice if any, result) and the
+`SigningKey`, the signatures (Bid, then result) and the
 SSZ `KeyRevealSidecar`s in candidate order.
 `HeightInput::from_signed_record` builds a height from the signed record a
 node archives.
@@ -75,5 +74,5 @@ signature profile; with a Metis history archive, the heights `first..=last`
 of its signed records as a Batch of their own.
 
 Native tests: `cargo test -p metis-signature`, on Metis's six-height history
-with recovery notices and key reveals, whose journal is Metis's vector, and
+with key reveals, whose journal is Metis's vector, and
 on a height with an invalid key-reveal proof of possession.

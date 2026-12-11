@@ -1,6 +1,6 @@
 //! The signature program on Metis's signed histories
 //! `spec/testvectors/requests/TestMaximumRecoveryRecords.json.gz` (six
-//! heights with recovery notices and key reveals, whose journal is Metis's
+//! heights with key reveals, whose journal is Metis's
 //! vector `spec/testvectors/da/signature-public-values.json`) and
 //! `TestInvalidKeyReveal.json.gz` (a height whose candidate has a key reveal
 //! with an invalid proof of possession), both of metis fcc4a12.
@@ -134,9 +134,9 @@ fn proves_metis_journal() {
     assert_eq!(&BLOCK_ID_DOMAIN[..14], b"METIS_BLOCK_ID");
 
     assert_eq!(verify(&input).unwrap().as_slice(), input.journal);
-    // The history has heights with a recovery notice (three signatures) and
-    // with key reveals.
-    assert!(input.heights.iter().any(|h| h.signatures.len() == 3));
+    // Every height has the Bid's and the result's signature, and the history
+    // has heights with key reveals.
+    assert!(input.heights.iter().all(|h| h.signatures.len() == 2));
     assert!(input.heights.iter().any(|h| h.reveals.len() == 14));
     // The journal recomputed from the records is the vector's, under this
     // program's profile.
@@ -169,12 +169,7 @@ fn rejects_wrong_witnesses() {
         let error = format!("{:#}", verify(&input).expect_err(what));
         assert!(error.contains(why), "{what}: {error}");
     };
-    // A height with a recovery notice, and one with key reveals.
-    let notice = base
-        .heights
-        .iter()
-        .position(|h| h.signatures.len() == 3)
-        .unwrap();
+    // A height with key reveals.
     let revealing = base
         .heights
         .iter()
@@ -192,10 +187,10 @@ fn rejects_wrong_witnesses() {
         }
     }
     rejects(
-        "the notice's signature left out",
+        "the result's signature left out",
         "incomplete signature witness",
         &|input| {
-            input.heights[notice].signatures.remove(1);
+            input.heights[0].signatures.remove(1);
         },
     );
     rejects(

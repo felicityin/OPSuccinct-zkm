@@ -51,8 +51,8 @@ Each record and witness is checked against the parent head
 validator and the winning sequencer as the parent state binds them, the
 auction, the selection and the result. What remains are the signatures. The
 replay returns the roots of the obligations it derived from those roles: the
-winning Bid by the sequencer's key, the recovery notice if there is one and
-the result by the validator's key, and the key-reveal proofs of possession.
+winning Bid by the sequencer's key, the result by the validator's key, and
+the key-reveal proofs of possession.
 The guest folds them with Metis `append_auth_height(auth, height, roots)`,
 from the `authBefore` it is given.
 

@@ -4,7 +4,7 @@
 //!
 //! Without an archive it runs Metis's six-height signed history
 //! (`spec/testvectors/requests/TestMaximumRecoveryRecords.json.gz`, with
-//! recovery notices and key reveals) under Metis's journal for it
+//! key reveals) under Metis's journal for it
 //! (`spec/testvectors/da/signature-public-values.json`, with the program's
 //! own signature profile). With a Metis history
 //! archive it runs the heights `first..=last` of the archive's signed records

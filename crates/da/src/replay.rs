@@ -143,8 +143,9 @@ impl<'a> Replay<'a> {
     }
 
     /// Checks one record's encoding, commitments, height, profiles and
-    /// parent, then adds it. `bytes` is the SSZ `ReplayInputs` of the record.
-    pub fn push(&mut self, bytes: &[u8]) -> Result<()> {
+    /// parent, then adds it and returns it decoded. `bytes` is the SSZ
+    /// `ReplayInputs` of the record.
+    pub fn push(&mut self, bytes: &[u8]) -> Result<ReplayInputs> {
         ensure!(
             bytes.len() <= MAX_RECORD_BYTES,
             "replay inputs exceed record size limit"
@@ -212,7 +213,7 @@ impl<'a> Replay<'a> {
                 .0,
         );
         self.count += 1;
-        Ok(())
+        Ok(r)
     }
 
     /// The replay commitment so far.

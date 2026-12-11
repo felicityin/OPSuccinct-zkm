@@ -31,10 +31,17 @@ commits to.
   Batch are checked with one batched pairing check (the equation and
   challenge of `kzg-rs` `verify_kzg_proof_batch`, Ethereum trusted setup).
   Since `z` depends on the whole blob, a proof for other data fails.
-- The BatchStream is `LE32(length) ‖ Segments`, the length being that of the
-  Segments. They each decode exactly (NONE or Zstd, no dictionary, bounded
-  window), within the 4 MiB Segment and 16 MiB Batch limits, with exact record
-  counts and no trailing bytes.
+- The BatchStream is `LE32(length) ‖ Segments ‖ public keys`, the length
+  being that of the Segments. They each decode exactly (NONE or Zstd, no
+  compression dictionary, bounded window), within the 4 MiB Segment and
+  16 MiB Batch limits, with exact record counts.
+- The public keys are `LE32(count)`, then per key
+  `LE16(algorithm) ‖ KeyID ‖ LE32(length) ‖ key`, in strictly ascending
+  KeyID order, with nothing after the last. Every key a NORMAL record's key
+  reveals name is among them with the algorithm the record expects, which
+  the source profile allows; each is a well-formed key of that algorithm
+  whose KeyID is the one it is listed under; and none is listed that no
+  record names. Their bytes count towards the Batch limit.
 - Each record is a canonical SSZ `ReplayInputs` (a record without its
   signatures) whose Open, Selection and body are the ones its header commits
   to, at heights `startHeight..=endHeight` in order, of the Manifest's network,

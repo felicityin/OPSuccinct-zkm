@@ -1243,8 +1243,9 @@ fn replay_and_auth_init_are_metis() {
         .bind(blob, hashes[0].0, m.encodedLength as usize)
         .unwrap()
         .payload;
-    // `LE32(length) ‖ segment`.
-    let raw = decode_segment(&payload[4..], 4 << 20).unwrap();
+    // `LE32(length) ‖ segment ‖ public key dictionary`.
+    let segment = u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
+    let raw = decode_segment(&payload[4..4 + segment], 4 << 20).unwrap();
     let len = u32::from_le_bytes(raw[..4].try_into().unwrap());
     let record = &raw[4..];
     assert_eq!(record.len(), len as usize);

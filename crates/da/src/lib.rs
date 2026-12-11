@@ -53,9 +53,10 @@ use kzg_rs::{Bytes32, kzg_proof};
 #[cfg(feature = "prove")]
 use metis_da_blob::manifest::blob_hash_root;
 use metis_da_blob::{BLOB_BYTES, Position, decode_segment, manifest::BatchManifest};
-use metis_protocol::{BlockIDDomain, Hash};
+use metis_protocol::{BlockIDDomain, Hash, SignaturePolicy, public_key_size};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod fr;
 pub mod kzg;
@@ -139,6 +140,10 @@ impl DaPublicValues {
 const DEVELOPMENT_CODEC_VERSION: u32 = 1;
 /// Bytes of the BatchStream length prefix (Metis `metis-da-blob`).
 const STREAM_EXTENT_BYTES: usize = 4;
+/// Bytes of the count that starts the public key dictionary.
+const DICTIONARY_COUNT_BYTES: usize = 4;
+/// Bytes of a dictionary entry before its key: `(algorithm u16, KeyID, length u32)`.
+const DICTIONARY_ENTRY_HEADER_BYTES: usize = 2 + 32 + 4;
 /// Segment raw byte limit (Metis `metis-da-blob`).
 const MAX_SEGMENT_BYTES: usize = 4 << 20;
 /// Bytes of the Segment header `(codec u16, count u32, raw u64, encoded u64)`.
@@ -210,18 +215,24 @@ pub fn verify(input: &DaInput) -> Result<DaPublicValues> {
         "KZG proofs do not open the blobs' commitments"
     );
 
-    // BatchStream: `LE32(segment stream length) ‖ segment stream`.
+    // BatchStream: `LE32(segment stream length) ‖ segment stream ‖ public key dictionary`.
     ensure!(
         (STREAM_EXTENT_BYTES + 1..=MAX_BATCH_BYTES).contains(&stream.len()),
         "invalid Proven Replay stream extent"
     );
-    let (extent, mut segments) = stream.split_at(STREAM_EXTENT_BYTES);
+    let (extent, rest) = stream.split_at(STREAM_EXTENT_BYTES);
+    let (mut segments, dictionary) = rest
+        .split_at_checked(u32::from_le_bytes(extent.try_into()?) as usize)
+        .ok_or_else(|| anyhow!("invalid segment extent"))?;
     ensure!(
-        u32::from_le_bytes(extent.try_into()?) as usize == segments.len(),
-        "invalid Proven Replay stream extent"
+        !segments.is_empty() && dictionary.len() >= DICTIONARY_COUNT_BYTES,
+        "invalid dictionary extent"
     );
-    // The expanded budget charges the length prefix too.
-    let mut budget = MAX_BATCH_BYTES - STREAM_EXTENT_BYTES;
+    // The expanded budget charges the length prefix and the dictionary too.
+    let mut budget = MAX_BATCH_BYTES - STREAM_EXTENT_BYTES - dictionary.len();
+    let keys = public_keys(dictionary)?;
+    // The dictionary entries a NORMAL record's key reveals have named so far.
+    let mut seen = BTreeSet::new();
     while !segments.is_empty() {
         let header = segments
             .get(..SEGMENT_HEADER_BYTES)
@@ -242,11 +253,28 @@ pub fn verify(input: &DaInput) -> Result<DaPublicValues> {
         while !records.is_empty() {
             let len = u32::from_le_bytes(records[..4].try_into()?) as usize;
             let (bytes, rest) = records[4..].split_at(len);
-            replay.push(bytes)?;
+            let record = replay.push(bytes)?;
+            if record.header.kind == 1 {
+                let policy = SignaturePolicy::for_profile(record.open.protocol_profile)?;
+                for (expected, id) in record.normal_reveal_keys()? {
+                    let &(algorithm, key) = keys
+                        .get(&id)
+                        .ok_or_else(|| anyhow!("missing public key dictionary entry"))?;
+                    ensure!(algorithm == expected, "dictionary algorithm differs");
+                    ensure!(policy.allows(algorithm), "algorithm outside source profile");
+                    if seen.insert(id) {
+                        ensure!(
+                            policy.validate_public_key(record.open.instance, algorithm, id, key),
+                            "invalid dictionary public key"
+                        );
+                    }
+                }
+            }
             records = rest;
         }
         segments = tail;
     }
+    ensure!(seen.len() == keys.len(), "unreferenced dictionary entry");
     let source_profile = replay
         .source_profile()
         .ok_or_else(|| anyhow!("batch without records"))?;
@@ -267,6 +295,44 @@ pub fn verify(input: &DaInput) -> Result<DaPublicValues> {
         authListCommitment: manifest.authListCommitment,
         blobCount: u32::try_from(blobs.len())?,
     })
+}
+
+/// Algorithm and bytes of the public keys of a Batch stream, by KeyID.
+type PublicKeys<'a> = BTreeMap<[u8; 32], (u16, &'a [u8])>;
+
+/// The public key dictionary that follows the segments of a Batch stream:
+/// `LE32(count)`, then per key `LE16(algorithm) ‖ KeyID ‖ LE32(length) ‖ key`,
+/// in strictly ascending KeyID order with nothing after the last. The keys
+/// are indexed by KeyID. Metis `visit_proven_stream`, its dictionary part.
+fn public_keys(dictionary: &[u8]) -> Result<PublicKeys<'_>> {
+    let count = u32::from_le_bytes(dictionary[..DICTIONARY_COUNT_BYTES].try_into()?) as usize;
+    let mut rest = &dictionary[DICTIONARY_COUNT_BYTES..];
+    ensure!(
+        count <= rest.len() / DICTIONARY_ENTRY_HEADER_BYTES,
+        "invalid dictionary count"
+    );
+    let mut keys = BTreeMap::new();
+    let mut previous = None;
+    for _ in 0..count {
+        let (header, tail) = rest
+            .split_at_checked(DICTIONARY_ENTRY_HEADER_BYTES)
+            .ok_or_else(|| anyhow!("short dictionary entry"))?;
+        let algorithm = u16::from_le_bytes(header[..2].try_into()?);
+        let id: [u8; 32] = header[2..34].try_into()?;
+        let len = u32::from_le_bytes(header[34..].try_into()?) as usize;
+        ensure!(
+            public_key_size(algorithm) == Some(len) && previous.is_none_or(|p| p < id),
+            "invalid dictionary entry"
+        );
+        let (key, tail) = tail
+            .split_at_checked(len)
+            .ok_or_else(|| anyhow!("short dictionary public key"))?;
+        keys.insert(id, (algorithm, key));
+        previous = Some(id);
+        rest = tail;
+    }
+    ensure!(rest.is_empty(), "trailing dictionary bytes");
+    Ok(keys)
 }
 
 /// EIP-4844 versioned hash of a KZG commitment: `0x01 ‖ sha256(commitment)[1..]`.
@@ -395,7 +461,10 @@ pub fn dense_batch(input: &DaInput) -> Result<DaInput> {
         }
     };
     let mut at = STREAM_EXTENT_BYTES;
-    while at < stream.len() {
+    // The public key dictionary follows the segments and is kept as it is.
+    let segments_end = at + u32::from_le_bytes(stream[..STREAM_EXTENT_BYTES].try_into()?) as usize;
+    ensure!(segments_end <= stream.len(), "invalid segment extent");
+    while at < segments_end {
         let header = &stream[at..at + SEGMENT_HEADER_BYTES];
         ensure!(header[..2] == [0, 0], "segment is not NONE-coded");
         let end = at

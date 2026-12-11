@@ -11,9 +11,8 @@
 //! profiles, the validator and the winning sequencer as the parent state
 //! binds them, the auction, the selection and the result. It returns, per
 //! height, the roots of the signature obligations this leaves open: the
-//! winning Bid by the sequencer's key, the recovery notice if there is one
-//! and the result by the validator's key, and the key-reveal proofs of
-//! possession. The guest folds them into a rolling commitment, as it folds
+//! winning Bid by the sequencer's key, the result by the validator's key,
+//! and the key-reveal proofs of possession. The guest folds them into a rolling commitment, as it folds
 //! the records into the replay accumulator: `authAfter` is `authBefore`
 //! extended by Metis `append_auth_height(auth, height, roots)` for every
 //! height. `authBefore` is an input and is committed as given. A range proof

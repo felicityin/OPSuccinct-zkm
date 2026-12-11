@@ -265,12 +265,10 @@ fn vector_records(manifest: &Manifest, v: &serde_json::Value) -> Vec<Vec<u8>> {
     let stream = bind(&position, blob, hashes[0].0, used, &Domain::new())
         .unwrap()
         .payload;
-    // `LE32(length) ‖ segments`, here one segment.
-    assert_eq!(
-        u32::from_le_bytes(stream[..4].try_into().unwrap()) as usize,
-        stream.len() - 4
-    );
-    let raw = decode_segment(&stream[4..], 4 << 20).unwrap();
+    // `LE32(length) ‖ segments ‖ public key dictionary`, here one segment.
+    let segments = u32::from_le_bytes(stream[..4].try_into().unwrap()) as usize;
+    assert!(segments <= stream.len() - 8);
+    let raw = decode_segment(&stream[4..4 + segments], 4 << 20).unwrap();
     let mut records = Vec::new();
     let mut rest = raw.as_slice();
     while !rest.is_empty() {
@@ -282,8 +280,8 @@ fn vector_records(manifest: &Manifest, v: &serde_json::Value) -> Vec<Vec<u8>> {
 }
 
 /// The signed records of Metis `spec/testvectors/requests/
-/// TestMaximumRecoveryRecords.json.gz`: six heights with recovery notices
-/// and key reveals, and per height the obligation roots Metis's Go node
+/// TestMaximumRecoveryRecords.json.gz`: six heights with key
+/// reveals, and per height the obligation roots Metis's Go node
 /// derived.
 fn recovery_history() -> Vec<(ReplayRecord, Vec<[u8; 32]>)> {
     use std::io::Read;
@@ -396,7 +394,7 @@ fn replay_equals_metis_accumulator() {
     ));
 }
 
-/// The same over six heights with recovery notices and key reveals, where
+/// The same over six heights with key reveals, where
 /// the obligation fold takes several steps of two to sixteen roots. The fold
 /// is the `authListCommitment` of Metis's signature journal vector for these
 /// heights, and its steps are over the roots Metis's Go node derived.
@@ -490,7 +488,7 @@ fn replay_chains_obligations_as_metis() {
 
 /// `is_canonical` is `as_ssz_bytes() == bytes` on every input that decodes:
 /// the vector's record, the same record with a long and with no candidate,
-/// records with a recovery notice and with key reveals, and each with a
+/// records with key reveals, and each with a
 /// changed byte at every position of its fixed part and around every
 /// variable-length field, a changed length, and offsets moved. Changed inputs
 /// that decode are canonical encodings of another record, so the negative
@@ -508,12 +506,12 @@ fn canonical_check_equals_reencoding() {
     long.original_input = OriginalBytes::new((0..5000).map(|i| (i * 7) as u8).collect()).unwrap();
     let mut empty = record();
     empty.original_input = OriginalBytes::default();
-    // Heights 2 and 3 of the recovery history: sixteen key reveals, and a
-    // recovery notice in the body. The largest candidates are cut short to
+    // Heights of the recovery history, with key reveals. The largest
+    // candidates are cut short to
     // keep the test fast; the encoding around them is the same.
     let history = recovery_history();
     let mut encodings = vec![vector.clone(), long.as_ssz_bytes(), empty.as_ssz_bytes()];
-    assert!(history.iter().any(|(_, roots)| roots.len() == 3));
+    assert!(history.iter().any(|(_, roots)| roots.len() > 2));
     for (signed, _) in &history[..4] {
         let mut inputs = signed.replay_inputs();
         if inputs.original_input.len() > 100_000 {
@@ -533,7 +531,6 @@ fn canonical_check_equals_reencoding() {
             decoded += 1;
         }
     };
-    let mut bodies = 0;
     for encoded in encodings {
         check(&encoded);
         // The fixed part, then `original_input` and `body`. Change every
@@ -543,7 +540,6 @@ fn canonical_check_equals_reencoding() {
         let body = encoded.len() - r.body.as_ssz_bytes().len();
         let input = body - r.original_input.len();
         let fixed = input;
-        bodies += usize::from(encoded.len() - body > 200);
         let mut positions: Vec<usize> = (0..fixed).collect();
         for edge in [input, body, encoded.len()] {
             positions.extend(edge.saturating_sub(40)..(edge + 40).min(encoded.len()));
@@ -586,7 +582,5 @@ fn canonical_check_equals_reencoding() {
             }
         }
     }
-    // Some of the records have a body with a recovery notice.
-    assert!(bodies > 0);
     assert!(decoded > 1000, "{decoded} changed records decode");
 }
