@@ -350,6 +350,23 @@ impl Db {
         Ok(n)
     }
 
+    /// How often a proof of one Batch was refused because of the Batch
+    /// itself ([`reject`](Self::reject)). No other failure is counted: not a
+    /// proof that failed while proving, nor an input the nodes did not serve.
+    pub async fn batch_rejections(&self, batch_id: B256) -> Result<i64> {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM requests
+             WHERE l1_chain_id = $1 AND settlement_address = $2 AND batch_ids = $3
+                 AND status = 5 AND batch_rejected",
+        )
+        .bind(self.chain_id)
+        .bind(&self.settlement)
+        .bind(vec![batch_id.to_vec()])
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(n)
+    }
+
     /// The next request to prove: aggregations first, then the lowest heights.
     pub async fn next_unrequested(&self, c: &Commitments) -> Result<Option<Request>> {
         Ok(sqlx::query_as(&format!(
@@ -437,6 +454,23 @@ impl Db {
     pub async fn fail(&self, id: i64, error: &str) -> Result<()> {
         sqlx::query(
             "UPDATE requests SET status = 5, error = $2, attempts = attempts + 1, updated_at = now()
+             WHERE id = $1 AND status IN (0, 1, 2, 3)",
+        )
+        .bind(id)
+        .bind(error)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Fail a request of one Batch that the Batch itself rules out: what it
+    /// published does not pass the check its proof makes. Asking again gives
+    /// the same answer, so it is an attempt, and it is counted against the
+    /// Batch ([`batch_rejections`](Self::batch_rejections)).
+    pub async fn reject(&self, id: i64, error: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE requests SET status = 5, error = $2, attempts = attempts + 1,
+                 batch_rejected = TRUE, updated_at = now()
              WHERE id = $1 AND status IN (0, 1, 2, 3)",
         )
         .bind(id)

@@ -92,6 +92,11 @@ aggregation is counted under its checkpoint, so a later checkpoint starts
 over. A request whose input could not be read from the nodes, for example
 L1 state the node has pruned, is asked again without being counted; a
 signature request for a height the node has no signed record of is counted.
+A Batch whose Blobs fail the DA check against its Manifest, or whose Manifest
+names other heights than the network signed, is rejected: asking again gives
+the same answer. After `MAX_ATTEMPTS` rejections the Batch is passed over for
+another one registered at the same height on the same parent, if there is
+one. No other failure passes a Batch over.
 A restart cancels the requests that were running (not counted as failures).
 Every query filters on the four program keys and the rollup configuration
 hash, so upgrading a program retires the old rows.

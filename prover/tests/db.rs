@@ -224,6 +224,55 @@ async fn failures_count_proofs_under_one_checkpoint() {
 }
 
 #[tokio::test]
+async fn only_rejections_count_against_a_batch() {
+    let Some(db) = db(6).await else { return };
+    let c = commitments(0x60);
+    let (bad, good) = (B256::repeat_byte(0xd1), B256::repeat_byte(0xd2));
+    let ask = |t, batch: B256| {
+        let (db, c) = (&db, &c);
+        async move {
+            db.insert_request(t, RequestMode::Mock, 1, 39, &[batch], None, c)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(db.batch_rejections(bad).await.unwrap(), 0);
+
+    // A proof that failed while proving and an input that could not be
+    // built say nothing about the Batch.
+    for _ in 0..3 {
+        let id = ask(RequestType::Da, bad).await;
+        db.fail(id, "prover out of memory").await.unwrap();
+    }
+    let id = ask(RequestType::Signature, bad).await;
+    db.fail(id, "the node has no signed record of height 7")
+        .await
+        .unwrap();
+    let id = ask(RequestType::State, bad).await;
+    db.fail_input(id, "state pruned").await.unwrap();
+    assert_eq!(db.batch_rejections(bad).await.unwrap(), 0);
+
+    // A rejection does, of its Batch only, and it is an attempt of its
+    // request like any failed proof.
+    let before = db
+        .failures(RequestType::Da, 1, 39, &[bad], None)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let id = ask(RequestType::Da, bad).await;
+        db.reject(id, "blobs do not decode").await.unwrap();
+    }
+    assert_eq!(db.batch_rejections(bad).await.unwrap(), 2);
+    assert_eq!(db.batch_rejections(good).await.unwrap(), 0);
+    assert_eq!(
+        db.failures(RequestType::Da, 1, 39, &[bad], None)
+            .await
+            .unwrap(),
+        before + 2
+    );
+}
+
+#[tokio::test]
 async fn index_and_frontier_queries() {
     let Some(db) = db(3).await else { return };
     let parent = B256::repeat_byte(0x01);

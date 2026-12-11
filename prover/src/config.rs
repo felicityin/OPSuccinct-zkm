@@ -118,7 +118,7 @@ pub struct Config {
     #[arg(long, env = "MAX_CONCURRENT_PROOFS", default_value_t = 1)]
     pub max_concurrent_proofs: usize,
     /// Attempts per request before the service stops retrying it.
-    #[arg(long, env = "MAX_ATTEMPTS", default_value_t = 3)]
+    #[arg(long, env = "MAX_ATTEMPTS", default_value_t = 6)]
     pub max_attempts: i64,
     /// Seconds between loop iterations.
     #[arg(long, env = "LOOP_INTERVAL", default_value_t = 30)]

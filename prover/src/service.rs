@@ -324,6 +324,12 @@ impl Service {
     /// Contiguous registered Batches from the Accepted cursor whose blob
     /// positions are all published: `publishedBitmap[batchID]` is
     /// `(1 << blobs) - 1` in the L1 block scanned up to.
+    ///
+    /// Several Batches can be registered at one height on one parent. One
+    /// that was refused `MAX_ATTEMPTS` times because of what it published
+    /// ([`BatchRejected`]) is passed over for the next of them, so that
+    /// another publication of the same heights can be settled. A failure of
+    /// any other cause does not pass a Batch over.
     async fn frontier(&self, anchor: &StateAnchor) -> Result<Vec<Batch>> {
         let mut out = Vec::new();
         let mut start = anchor.consensusHeight + 1;
@@ -332,6 +338,10 @@ impl Service {
             let mut next = None;
             for b in self.ctx.db.batches_at(start, parent).await? {
                 let id = B256::from_slice(&b.batch_id);
+                if self.ctx.db.batch_rejections(id).await? >= self.ctx.config.max_attempts {
+                    warn!(batch = %id, start, "the Batch was rejected too often; passing it over");
+                    continue;
+                }
                 let pubs = self.ctx.db.publications(id).await?;
                 match published(b.blob_count as u32, &pubs) {
                     Ok(Some(_)) => {
@@ -586,7 +596,9 @@ impl Service {
             };
             if let Err(e) = outcome {
                 error!(id, "request failed: {e:#}");
-                if e.is::<InputUnavailable>() {
+                if e.is::<BatchRejected>() {
+                    self.ctx.db.reject(id, &format!("{e:#}")).await?;
+                } else if e.is::<InputUnavailable>() {
                     self.ctx.db.fail_input(id, &format!("{e:#}")).await?;
                 } else {
                     self.ctx.db.fail(id, &format!("{e:#}")).await?;
@@ -773,11 +785,30 @@ impl std::fmt::Display for InputUnavailable {
 
 impl std::error::Error for InputUnavailable {}
 
+/// Marks a failure that is the Batch's own: what it published on L1 does not
+/// pass the check its proof makes. Only two failures are: the Blobs L1 holds
+/// for the Batch fail the DA check against its Manifest, and the heights the
+/// network signed are not the ones its Manifest names. Both give the same
+/// answer when asked again. A failure while proving, a node that did not
+/// answer or holds no signed record, and a replay the node's own records
+/// fail are not the Batch's and are never marked.
+#[derive(Debug)]
+struct BatchRejected;
+
+impl std::fmt::Display for BatchRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the Batch is rejected")
+    }
+}
+
+impl std::error::Error for BatchRejected {}
+
 /// Whether a failure to build an input is retried without being counted.
-/// A height the node holds without signatures stays so: that failure counts,
-/// and the request stops being asked after `MAX_ATTEMPTS`.
+/// A height the node holds without signatures stays so, and a rejected Batch
+/// stays rejected: those failures count, and the request stops being asked
+/// after `MAX_ATTEMPTS`.
 fn retried_uncounted(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<SignedRecordUnavailable>().is_none()
+    e.downcast_ref::<SignedRecordUnavailable>().is_none() && !e.is::<BatchRejected>()
 }
 
 /// Build the input of `request`, prove it and store the result.
@@ -866,9 +897,13 @@ async fn da_stdin(ctx: &Shared, request: &Request) -> Result<ZKMStdin> {
     let blobs = ctx.beacon.batch_blobs(&done.hashes, &pubs).await?;
     let instance = ctx.settlement.instance;
     let input = tokio::task::spawn_blocking(move || {
+        // The blobs are now known to be the ones L1 holds for the Batch.
         let input = inputs::da_input(b.manifest, instance, &done.hashes, blobs)?;
-        // Admission: the Batch must verify natively before proving.
-        metis_da::verify(&input).context("Batch rejected by the native DA check")?;
+        // Admission: the Batch must verify natively before proving. What
+        // fails here is on L1 and fails again: the Batch's own failure.
+        metis_da::verify(&input)
+            .context("Batch rejected by the native DA check")
+            .context(BatchRejected)?;
         anyhow::Ok(input)
     })
     .await??;
@@ -889,10 +924,13 @@ async fn signature_stdin(ctx: &Shared, request: &Request) -> Result<ZKMStdin> {
     })
     .await?
     .context("signatures rejected by the native check")?;
-    ensure!(
-        journal[..] == input.journal[..],
-        "signature journal differs from the Batch's"
-    );
+    // The journal on the left is of the heights the network signed, the one
+    // on the right of the Batch's Manifest: the Batch names other heights.
+    if journal[..] != input.journal[..] {
+        return Err(
+            anyhow::anyhow!("signature journal differs from the Batch's").context(BatchRejected),
+        );
+    }
     let mut stdin = ZKMStdin::new();
     stdin.write(&input);
     Ok(stdin)
@@ -1119,5 +1157,11 @@ mod tests {
         assert!(!retried_uncounted(&missing));
         assert!(missing.root_cause().to_string().contains("height 7"));
         assert!(retried_uncounted(&anyhow::anyhow!("connection refused")));
+        let rejected = anyhow::anyhow!("blobs do not decode")
+            .context(BatchRejected)
+            .context("request 7");
+        assert!(!retried_uncounted(&rejected));
+        assert!(rejected.is::<BatchRejected>());
+        assert!(!anyhow::anyhow!("connection refused").is::<BatchRejected>());
     }
 }
