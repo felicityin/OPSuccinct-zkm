@@ -3520,11 +3520,3 @@ source = "git+https://github.com/ziren-patches/bn?branch=patch-0.6.0-ziren-v2.0.
 name = "p256"
 version = "0.13.2"
 source = "git+https://github.com/ziren-patches/elliptic-curves?branch=patch-p256-0.13.2-ziren-v2.0.0#db4878ad39d9249673e9dd87d50432675c16ad6b"
-
-[[patch.unused]]
-name = "metis-da-blob"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "metis-execution-stf"
-version = "0.1.0"

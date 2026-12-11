@@ -37,6 +37,4 @@ alloy-primitives-v1-4-1 = { git = "https://github.com/ziren-patches/core.git", p
 
 # LOCAL ONLY: the protocol crates of the multi-Batch settlement branch.
 [patch."https://github.com/metisl2/metis"]
-metis-da-blob = { path = "../../../metis/crates/da-blob" }
 metis-protocol = { path = "../../../metis/crates/protocol" }
-metis-execution-stf = { path = "../../../metis/crates/execution-stf" }
