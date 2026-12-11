@@ -14,4 +14,4 @@ its own verifier key, geometry or program.
 
 The Solidity backend and compiler live in [ziren-shrink-verifier](../../contracts/ziren-shrink-verifier/).
 See [development](../../docs/development.md) for checks and full proving gates,
-and [the bridge protocol](../../docs/bridge.md) for integration.
+and [the settlement proof](../../docs/settlement.md) for integration.

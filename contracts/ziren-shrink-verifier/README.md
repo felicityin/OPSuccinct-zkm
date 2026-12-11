@@ -85,8 +85,8 @@ carries its own Groth16 verifier.
 For a fixed approved profile, proof geometry does not grow with the guest
 workload. Exact gas still depends on the build and encoded packet; the Ethereum
 fixture above is not a complete Metis settlement measurement. Rerun for each approved
-build and representative proof. See the [cost model](../../docs/bridge.md#cost-model) for
-publication costs and explicitly estimated proof-submission budgets.
+build and representative proof. See [verification cost](../../docs/settlement.md#verification-cost) for
+the figures measured on a settlement.
 
 Follow [reproduction](../../docs/development.md) to produce a shrink proof with
 Ziren, export it with OPSuccinct, compile the Solidity verifier and run verification

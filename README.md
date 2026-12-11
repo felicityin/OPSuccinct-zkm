@@ -6,7 +6,7 @@ Cargo dependency; OPSuccinct supplies the exporter, on-chain verifier and bridge
 
 | Read | Purpose |
 | --- | --- |
-| [Bridge protocol and costs](docs/bridge.md) | Blob-committed rollup design, deposit and withdrawal trees, proof statement, cost model, optimizations and prototype measurements |
+| [Settlement proof](docs/settlement.md) | How Metis settles on L1 as implemented: publication, `acceptRange` and its public values, the four programs, the verifier and measured costs |
 | [Solidity verifier](contracts/ziren-shrink-verifier/) | Shrink proof verification, encoding, deployment and its `IZKMVerifier` adapter |
 | [Metis DA guest](guest/da/) | Ziren guest proving a Batch's blobs are the ones its versioned hashes commit to (KZG) and decode to its Manifest's records |
 | [Metis range guest](guest/range/) | Ziren guest replaying consecutive heights of one Batch with the Metis STF, from Genesis or an accepted parent |
